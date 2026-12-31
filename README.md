@@ -12,7 +12,6 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `Gloamreach.jsx` | The same game as one readable React component. |
 | `server/` | The relay: a small WebSocket server that passes movement and combat between players. |
 | `test/lease.js` | A short three-player check that enemies always have exactly one host. It loads helper files (`mp.js`, `play.js` and others) that are not in this repository. |
-| `test/jobs.js` | Checks jobs, old saves and the GM panel's limits. Needs the same helper files. |
 | `test/refine.js` | Checks refining, the ore shop and old saves. Needs the same helper files. |
 | `test/mvp.js` | Checks MVP dungeons, properties, cards, the card reveal, shard news and old saves. Needs the same helper files. |
 | `test/settings.js` | Checks that Settings and every other window fit and scroll on iPhone screen sizes. Needs the same helper files. |
@@ -21,6 +20,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `test/farm.js` | Checks the auto farm that every player can use. Needs the same helper files. |
 | `test/live.js` | Checks that the game never pauses for windows, hidden tabs or lost focus. Needs the same helper files. |
 | `test/gear.js` | Checks refine transfer, salvage by rarity, item locks, phone layout and reloads. Needs the same helper files. |
+| `test/party.js` | Checks parties, Lv 60, job requirements and trials, every job skill, job news, old saves and reloads. Needs the same helper files. |
 
 ## How multiplayer works
 

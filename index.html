@@ -536,12 +536,12 @@ const IS_APPLE_TOUCH = typeof navigator !== "undefined" &&
 const COARSE = typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
 const REDUCED_MOTION = typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* ============================ 2. GAME DATA ================================= */
-const MAX_LEVEL = 30;
+const MAX_LEVEL = 60;
 const ZONES = {
     hub: { name: "Lanternrest Sanctuary", sub: "Safe haven", color: "#ffcf87", min: 1, max: 1 },
     woods: { name: "Whispering Woods", sub: "The trees remember", color: "#7fe3b4", min: 1, max: 10, ang: Math.PI * 0.8 },
     ash: { name: "The Ashlands", sub: "Where the sky burned down", color: "#ff8b52", min: 9, max: 20, ang: Math.PI * 0.14 },
-    cavern: { name: "Crystal Caverns", sub: "Light without a sun", color: "#9d8bff", min: 18, max: 30, ang: -Math.PI * 0.5 },
+    cavern: { name: "Crystal Caverns", sub: "Light without a sun", color: "#9d8bff", min: 18, max: 60, soft: 30, ang: -Math.PI * 0.5 },
     rift: { name: "Mythic Rift", sub: "Hold the line", color: "#e07bff", min: 1, max: 99 },
 };
 const ZONE_KEYS = ["woods", "ash", "cavern"];
@@ -616,7 +616,7 @@ const CLASS_KEYS = Object.keys(CLASSES);
 /* ---- Jobs. Each class climbs four tiers. Novice is the game's original strength, so no hero gets weaker.
    JOB_BASE multiplies the class's own attributes, not gear or spent points. skills: [ability, "pow" or "cd", amount];
    bonuses from earlier tiers are kept. ---- */
-const JOB_TIER = ["Novice", "1st Job", "2nd Job", "3rd Job"], JOB_LEVEL = [1, 5, 15, 25], JOB_BASE = [1, 1.04, 1.08, 1.12];
+const JOB_TIER = ["Novice", "1st Job", "2nd Job", "3rd Job"], JOB_LEVEL = [1, 10, 30, 50], JOB_BASE = [1, 1.04, 1.08, 1.12];
 const JOBS = {
     bladeweaver: [
         { skills: [] },
@@ -682,7 +682,7 @@ const JOBS = {
         },
     ],
 };
-/* Two job lines per class, chosen at the 1st job. They share the class's abilities and bonuses; the line is the title and icon. */
+/* Two job lines per class, chosen at the 1st job. They share the class's six abilities and bonuses; each line has its own job skills (13-skills.js). */
 const JOB_LINES = {
     bladeweaver: [
         { icon: "sword", names: ["Novice", "Swordsman", "Knight", "Rune Knight"] },
@@ -1713,6 +1713,425 @@ const fixCards = (it) => {
     return o;
 };
 const CARD_RATE = (e) => (e.boss ? (e.bd.mvp ? 0.1 : 0.04) : e.elite ? 0.02 : 0.004);
+/* ---- Job skills. Every class has Novice skills, and every job on both lines adds an active skill and a passive one.
+   They unlock with the job at rank 1. Skill points, one per Job Lv, raise them to rank 10.
+   at: line * 10 + tier, or 0 for Novice. Actives join ABILITIES, so cooldowns, cost and aiming work as for any other skill. ---- */
+const SKILL_MAX = 10, SKILL_RANK = 0.08;
+const SKILLS = {
+    /* Bladeweaver: Novice, then Swordsman, Knight, Rune Knight, and Merchant, Blacksmith, Mechanic */
+    secondwind: {
+        cls: "bladeweaver",
+        at: 0,
+        name: "Second Wind",
+        cd: 22,
+        cost: 0,
+        aim: "self",
+        say: (k) => `Catch your breath: heal ${Math.round(15 * k)}% of your health and gain 25 Rage.`,
+        when: (f) => f.hp < 0.55,
+    },
+    grit: { cls: "bladeweaver", at: 0, name: "Grit", stat: { hp: 2 } },
+    splitter: {
+        cls: "bladeweaver",
+        at: 1,
+        name: "Earthsplitter",
+        cd: 8,
+        cost: 20,
+        aim: "dir",
+        say: (k) => `Crack the ground ahead. Four eruptions each deal ${Math.round(110 * k)}% power and stun for 0.6 sec.`,
+        when: (f) => f.d < 260,
+    },
+    swordart: { cls: "bladeweaver", at: 1, name: "Sword Mastery", stat: { dmg: 1.5 } },
+    lance: {
+        cls: "bladeweaver",
+        at: 2,
+        name: "Lancer's Charge",
+        cd: 11,
+        cost: 15,
+        aim: "dir",
+        say: (k) => `Charge straight through the enemy line for ${Math.round(340 * k)}% power, untouchable on the way.`,
+        when: (f) => f.d > 60 && f.d < 290,
+    },
+    plate: { cls: "bladeweaver", at: 2, name: "Heavy Plate", stat: { armorPct: 3 } },
+    dragon: {
+        cls: "bladeweaver",
+        at: 3,
+        name: "Dragon's Breath",
+        cd: 17,
+        cost: 25,
+        aim: "dir",
+        say: (k) => `Breathe fire in a wide cone. Six waves each deal ${Math.round(115 * k)}% power and burn.`,
+        when: (f) => f.d < 220,
+    },
+    runecraft: { cls: "bladeweaver", at: 3, name: "Rune Craft", stat: { critDmg: 4 } },
+    cartswing: {
+        cls: "bladeweaver",
+        at: 11,
+        name: "Cart Swing",
+        cd: 8,
+        cost: 20,
+        aim: "dir",
+        say: (k) => `Swing a loaded cart in a huge arc for ${Math.round(300 * k)}% power and send enemies flying.`,
+        when: (f) => f.d < 120,
+    },
+    haggle: { cls: "bladeweaver", at: 11, name: "Haggler", stat: { gold: 4 } },
+    hammerfall: {
+        cls: "bladeweaver",
+        at: 12,
+        name: "Hammerfall",
+        cd: 12,
+        cost: 20,
+        aim: "point",
+        range: 380,
+        say: (k) => `Drop a great hammer on a spot for ${Math.round(420 * k)}% power and stun for 1.4 sec.`,
+        when: (f) => f.d < 380,
+    },
+    weaponcare: { cls: "bladeweaver", at: 12, name: "Weapon Care", stat: { wdPct: 1.5 } },
+    turret: {
+        cls: "bladeweaver",
+        at: 13,
+        name: "Clockwork Turret",
+        cd: 24,
+        cost: 25,
+        aim: "point",
+        range: 260,
+        say: (k) => `Set up a turret for 12 sec. Every half second it fires at the nearest enemy for ${Math.round(60 * k)}% power.`,
+        when: (f) => f.near >= 2 || f.big,
+    },
+    plating: { cls: "bladeweaver", at: 13, name: "Riveted Plating", stat: { ward: 1 } },
+    /* Pyromancer: Novice, then Mage, Wizard, Warlock, and Acolyte, Priest, Arch Bishop */
+    arc: {
+        cls: "pyromancer",
+        at: 0,
+        name: "Static Arc",
+        cd: 6,
+        cost: 15,
+        aim: "point",
+        range: 420,
+        say: (k) => `Lightning strikes an enemy for ${Math.round(110 * k)}% power and leaps to three more.`,
+        when: () => true,
+    },
+    attune: { cls: "pyromancer", at: 0, name: "Attunement", stat: { flow: 5 } },
+    frostlance: {
+        cls: "pyromancer",
+        at: 1,
+        name: "Frost Lance",
+        cd: 7,
+        cost: 20,
+        aim: "dir",
+        say: (k) => `Hurl a lance of ice through everything in its path for ${Math.round(260 * k)}% power, slowing for 3 sec.`,
+        when: () => true,
+    },
+    focus: { cls: "pyromancer", at: 1, name: "Quick Study", stat: { haste: 1.2 } },
+    stormcall: {
+        cls: "pyromancer",
+        at: 2,
+        name: "Stormcall",
+        cd: 13,
+        cost: 30,
+        aim: "point",
+        range: 460,
+        say: (k) => `Call a storm over a spot. Ten bolts each deal ${Math.round(120 * k)}% power.`,
+        when: (f) => f.near >= 2 || f.big,
+    },
+    reach: { cls: "pyromancer", at: 2, name: "Wide Weave", stat: { area: 2 } },
+    gravity: {
+        cls: "pyromancer",
+        at: 3,
+        name: "Gravity Well",
+        cd: 18,
+        cost: 35,
+        aim: "point",
+        range: 440,
+        say: (k) => `Open a well that drags enemies in for 2.5 sec, then collapses for ${Math.round(620 * k)}% power.`,
+        when: (f) => f.near >= 2 || f.big,
+    },
+    pact: { cls: "pyromancer", at: 3, name: "Dark Pact", stat: { crit: 1 } },
+    mend: {
+        cls: "pyromancer",
+        at: 11,
+        name: "Mending Light",
+        cd: 12,
+        cost: 25,
+        aim: "self",
+        say: (k) => `Heal yourself for ${Math.round(18 * k)}% of your health, and party members close by for the same share of theirs.`,
+        when: (f) => f.hp < 0.6,
+    },
+    blessing: { cls: "pyromancer", at: 11, name: "Blessing", stat: { hp: 1.5, regenPct: 6 } },
+    sanctuary: {
+        cls: "pyromancer",
+        at: 12,
+        name: "Sanctuary",
+        cd: 18,
+        cost: 30,
+        aim: "self",
+        say: (k) => `Hallow the ground for 6 sec. It heals you and your party for ${(3 * k).toFixed(1)}% a second and sears enemies for ${Math.round(80 * k)}% power every half second.`,
+        when: (f) => f.hp < 0.75 || f.near >= 3,
+    },
+    devotion: { cls: "pyromancer", at: 12, name: "Devotion", stat: { ward: 0.8 } },
+    judgment: {
+        cls: "pyromancer",
+        at: 13,
+        name: "Judgment",
+        cd: 17,
+        cost: 35,
+        aim: "point",
+        range: 470,
+        say: (k) => `Three pillars of light fall on a spot, each for ${Math.round(240 * k)}% power. The last one stuns for 1 sec.`,
+        when: () => true,
+    },
+    grace: { cls: "pyromancer", at: 13, name: "Grace", stat: { dmg: 1, regenPct: 4 } },
+    /* Shadowstalker: Novice, then Thief, Assassin, Guillotine Cross, and Archer, Hunter, Ranger */
+    smoke: {
+        cls: "shadowstalker",
+        at: 0,
+        name: "Smoke Bomb",
+        cd: 13,
+        cost: 20,
+        aim: "self",
+        say: (k) => `Burst into smoke: ${Math.round(120 * k)}% power to everything close, stunned for 1 sec, and nothing can hit you for 0.8 sec.`,
+        when: (f) => f.near >= 2 && f.d < 120,
+    },
+    lightfeet: { cls: "shadowstalker", at: 0, name: "Light Feet", stat: { speed: 1 } },
+    venomstrike: {
+        cls: "shadowstalker",
+        at: 1,
+        name: "Venom Strike",
+        cd: 7,
+        cost: 20,
+        aim: "dir",
+        say: (k) => `A poisoned slash for ${Math.round(190 * k)}% power, plus ${Math.round(180 * k)}% poison over 5 sec.`,
+        when: (f) => f.d < 110,
+    },
+    nimble: { cls: "shadowstalker", at: 1, name: "Nimble Hands", stat: { crit: 0.8 } },
+    crosscut: {
+        cls: "shadowstalker",
+        at: 2,
+        name: "Cross Cut",
+        cd: 10,
+        cost: 25,
+        aim: "dir",
+        say: (k) => `Dash in and carve a cross: two cuts of ${Math.round(210 * k)}% power each.`,
+        when: (f) => f.d < 190,
+    },
+    katar: { cls: "shadowstalker", at: 2, name: "Katar Mastery", stat: { critDmg: 4 } },
+    venomburst: {
+        cls: "shadowstalker",
+        at: 3,
+        name: "Venom Burst",
+        cd: 16,
+        cost: 35,
+        aim: "self",
+        say: (k) => `Release every toxin at once for ${Math.round(320 * k)}% power around you. Poisoned enemies take double.`,
+        when: (f) => f.near >= 2 && f.d < 170,
+    },
+    toxins: { cls: "shadowstalker", at: 3, name: "Deadly Toxins", stat: { dmg: 1.5 } },
+    volley: {
+        cls: "shadowstalker",
+        at: 11,
+        name: "Arrow Volley",
+        cd: 9,
+        cost: 25,
+        aim: "point",
+        range: 460,
+        say: (k) => `Rain arrows on a spot. Four waves each deal ${Math.round(85 * k)}% power.`,
+        when: () => true,
+    },
+    eagle: { cls: "shadowstalker", at: 11, name: "Eagle Eye", stat: { critDmg: 3 } },
+    blasttrap: {
+        cls: "shadowstalker",
+        at: 12,
+        name: "Blast Trap",
+        cd: 12,
+        cost: 25,
+        aim: "point",
+        range: 420,
+        say: (k) => `Hide a charge. The first enemy to step near sets it off for ${Math.round(460 * k)}% power and a 1 sec stun.`,
+        when: () => true,
+    },
+    trapper: { cls: "shadowstalker", at: 12, name: "Trapper", stat: { quick: 1.5 } },
+    hawk: {
+        cls: "shadowstalker",
+        at: 13,
+        name: "Hawk Companion",
+        cd: 25,
+        cost: 30,
+        aim: "self",
+        say: (k) => `Whistle for a hawk. For 14 sec it dives at the nearest enemy every 0.8 sec for ${Math.round(105 * k)}% power.`,
+        when: (f) => f.near >= 1,
+    },
+    wilds: { cls: "shadowstalker", at: 13, name: "Call of the Wilds", stat: { dmg: 1, speed: 0.5 } },
+};
+const SKILL_STAT = {
+    hp: "max health",
+    dmg: "damage",
+    armorPct: "armor",
+    critDmg: "Crit Damage",
+    gold: "Zeny found",
+    wdPct: "weapon damage",
+    ward: "less damage taken",
+    flow: "Mana regeneration",
+    haste: "Haste",
+    area: "area size",
+    crit: "Crit Chance",
+    regenPct: "health regeneration",
+    speed: "Move Speed",
+    quick: "faster job skills",
+};
+for (const id in SKILLS) {
+    const s = SKILLS[id];
+    s.id = id;
+    s.line = s.at > 9 ? 1 : 0;
+    s.tier = s.at % 10;
+    if (!s.stat)
+        ABILITIES[id] = {
+            id,
+            name: s.name,
+            cd: s.cd,
+            cost: s.cost,
+            lvl: 1,
+            aim: s.aim,
+            range: s.range,
+            job: true,
+            get desc() {
+                return s.say(1);
+            },
+        };
+}
+const skillRank = (c, id) => 1 + clamp(Math.floor(+(c.sk && c.sk[id]) || 0), 0, SKILL_MAX - 1), skillPow = (rank) => 1 + SKILL_RANK * (rank - 1);
+const skillText = (s, rank) => s.stat
+    ? Object.keys(s.stat)
+        .map((k) => `${k === "ward" || k === "quick" ? "" : "+"}${Math.round(s.stat[k] * rank * 10) / 10}% ${SKILL_STAT[k]}`)
+        .join(", ") + "."
+    : s.say(skillPow(rank));
+/* The skills of a job (tier 0 is Novice), and everything a hero has right now. */
+const skillsAt = (cls, line, tier) => Object.values(SKILLS).filter((s) => s.cls === cls && s.tier === tier && (!tier || s.line === line));
+const skillsOf = (c) => {
+    const L = [];
+    for (let t = 0; t <= (c.job || 0); t++)
+        L.push(...skillsAt(c.cls, c.line === 1 ? 1 : 0, t));
+    return L;
+};
+/* Four extra places on the hotbar. The hero's own order comes first, and new skills take the free places. */
+const barOf = (c) => {
+    const own = skillsOf(c)
+        .filter((s) => !s.stat)
+        .map((s) => s.id), B = Array.isArray(c.bar) ? c.bar : [], out = [0, 1, 2, 3].map((i) => (own.includes(B[i]) && B.indexOf(B[i]) === i ? B[i] : null));
+    for (const id of own)
+        if (!out.includes(id)) {
+            const i = out.indexOf(null);
+            if (i >= 0)
+                out[i] = id;
+        }
+    return out;
+};
+const slotId = (c, i) => (i < 6 ? CLASSES[c.cls].abilities[i] : barOf(c)[i - 6]);
+const skillStats = (c) => {
+    const o = {};
+    for (const s of skillsOf(c))
+        if (s.stat) {
+            const r = skillRank(c, s.id);
+            for (const k in s.stat)
+                o[k] = (o[k] || 0) + s.stat[k] * r;
+        }
+    return o;
+};
+/* ---- What a job change asks for: Base Lv, Job Lv and one trial of its own. Progress counts by itself, before the levels are there too. ---- */
+const JOB_CAP = [10, 40, 40, 50], JOB_REQ = [0, 10, 20, 20];
+const JOB_TRIALS = {
+    bladeweaver: {
+        1: { kind: "kill", zone: "woods", target: "wolf", need: 15, title: "The Wolf Road", text: "Defeat 15 Gloomwolves" },
+        2: { kind: "kill", zone: "ash", target: "brute", need: 12, title: "Slag and Shield", text: "Defeat 12 Magma Brutes" },
+        3: {
+            kind: "mvp",
+            zone: "ash",
+            target: "cinderwyrm",
+            need: 1,
+            title: "Heart of the Cinderwyrm",
+            text: "Defeat the MVP Ignathar in the Ashlands",
+        },
+        11: { kind: "collect", zone: "woods", target: "ore", need: 6, title: "Stock the Cart", text: "Gather 6 loads of Gloamsteel ore" },
+        12: {
+            kind: "craft",
+            zone: "hub",
+            target: "upgrade",
+            need: 5,
+            title: "Brannoc's Trial",
+            text: "Refine gear 5 times with success at Brannoc's forge",
+        },
+        13: { kind: "kill", zone: "cavern", target: "golem", need: 20, title: "Parts from the Deep", text: "Defeat 20 Geode Golems" },
+    },
+    pyromancer: {
+        1: { kind: "kill", zone: "woods", target: "wisp", need: 10, title: "Borrowed Light", text: "Defeat 10 Wailing Wisps" },
+        2: { kind: "kill", zone: "ash", target: "imp", need: 25, title: "Playing with Fire", text: "Defeat 25 Cinder Imps" },
+        3: {
+            kind: "mvp",
+            zone: "rift",
+            target: "hollowking",
+            need: 1,
+            title: "The Regent's Secret",
+            text: "Defeat the MVP Oswin in The Regent's Rest",
+        },
+        11: { kind: "collect", zone: "woods", target: "herb", need: 8, title: "Oil for the Lanterns", text: "Gather 8 loads of Moonpetal" },
+        12: { kind: "kill", zone: "ash", target: "ghoul", need: 30, title: "Rest for the Burned", text: "Defeat 30 Ash Ghouls" },
+        13: {
+            kind: "mvp",
+            zone: "cavern",
+            target: "prismwyrm",
+            need: 1,
+            title: "Light Without a Sun",
+            text: "Defeat the MVP Ilmaxis in the Crystal Caverns",
+        },
+    },
+    shadowstalker: {
+        1: { kind: "bounty", zone: "woods", target: "elite", need: 2, title: "Marked Purses", text: "Defeat 2 elites, anywhere" },
+        2: { kind: "kill", zone: "cavern", target: "stalker", need: 20, title: "Hunt the Hunters", text: "Defeat 20 Void Stalkers" },
+        3: {
+            kind: "dungeon",
+            zone: "rift",
+            target: "rift",
+            need: 1,
+            tier: 5,
+            title: "The Unlit Blade",
+            text: "Clear a Mythic +5 rift or higher in time",
+        },
+        11: { kind: "kill", zone: "woods", target: "thorn", need: 12, title: "Moving Targets", text: "Defeat 12 Thornlings" },
+        12: { kind: "kill", zone: "cavern", target: "shard", need: 25, title: "Quick Prey", text: "Defeat 25 Shardlings" },
+        13: {
+            kind: "mvp",
+            zone: "rift",
+            target: "galewyrm",
+            need: 1,
+            title: "Above the Storm",
+            text: "Defeat the MVP Sirrocai in Stormspire Hollow",
+        },
+    },
+};
+for (const cls in JOB_TRIALS)
+    for (const k in JOB_TRIALS[cls])
+        JOB_TRIALS[cls][k].key = k;
+const jobTrial = (c, line, tier) => JOB_TRIALS[c.cls][line * 10 + tier] || null, trialHave = (c, q) => Math.min(q.need, Math.floor(+(c.jq && c.jq[q.key]) || 0));
+/* Lines a hero can still take: both before the first job, then their own. */
+const openLines = (c) => (!(c.job > 0) || (c.line !== 0 && c.line !== 1) ? [0, 1] : [c.line]);
+/* The three conditions for the next job on a line. null at the highest job. */
+function jobCheck(c, line) {
+    const t = (c.job || 0) + 1;
+    if (t > 3)
+        return null;
+    const q = jobTrial(c, line, t), have = trialHave(c, q), jl = jobLevel(c), base = JOB_LEVEL[t], need = JOB_REQ[t];
+    const o = {
+        tier: t,
+        line,
+        q,
+        base: { have: c.level, need: base, ok: c.level >= base },
+        jl: { have: jl, need, ok: jl >= need },
+        trial: { have, need: q.need, ok: have >= q.need },
+    };
+    o.ok = o.base.ok && o.jl.ok && o.trial.ok;
+    return o;
+}
+/* Talent trees hold 33 points, so later levels give two more attribute points instead. */
+const TALENT_CAP = 34, talentTotal = (l) => Math.min(l, TALENT_CAP) - 1, attrTotal = (l) => 3 * (l - 1) + 2 * Math.max(0, l - TALENT_CAP);
+const jobXpNeed = (tier, jl) => Math.round(xpNeed(Math.min(MAX_LEVEL, JOB_LEVEL[tier] + jl - 1)) * (tier ? 0.7 : 0.6));
 /* ============================ 3. STATS, ITEMS, CHARACTER =================== */
 const rarOf = (it) => RARITY[it.rar];
 function baseStats(it) {
@@ -1867,10 +2286,14 @@ function itemStats(it) {
     return out;
 }
 const xpNeed = (l) => Math.round(70 + 62 * l + 31 * Math.pow(l, 2.08));
-const ASC_XP = 42000;
-const mobHp = (l) => 72 * Math.pow(1.187, l - 1) + 40 * (l - 1);
+const ASC_XP = 150000;
+/* Up to 30 health grows as it always has. Past that it follows what heroes gain per level, or fights would take minutes. */
+const mobHp = (l) => {
+    const k = Math.min(l, 30);
+    return (72 * Math.pow(1.187, k - 1) + 40 * (k - 1)) * Math.pow(1.062, Math.max(0, l - 30));
+};
 const mobDmg = (l) => (13 + 17 * l + 0.06 * l * l) * Math.min(1, 0.6 + 0.08 * l); // gentle for the first few levels
-const mobXp = (l) => 8 + 3.4 * l + 0.12 * l * l;
+const mobXp = (l) => (8 + 3.4 * l + 0.12 * l * l) * (1 + 0.02 * Math.max(0, l - 30));
 function starterGear(cls) {
     const mk = (slot, base) => nameItem({ id: uid(), slot, cls, base, ilvl: 1, rar: 0, up: 0, aff: [], nm: 0 });
     const C = CLASSES[cls];
@@ -1885,13 +2308,15 @@ function starterGear(cls) {
 }
 /* ---- jobs ---- */
 const jobMax = (level) => JOB_LEVEL.filter((l) => level >= l).length - 1;
-/* A save from before jobs (or a damaged value) gets the tier its level has already earned. */
-const fixJob = (job, level) => (Number.isInteger(job) && job >= 0 ? Math.min(job, jobMax(level)) : jobMax(level));
-const nextJob = (c) => (jobMax(c.level) > (c.job || 0) ? (c.job || 0) + 1 : 0);
+/* A job once earned is kept, even though later jobs now ask for more. A save from before jobs (or a damaged value) gets the tier
+   its level had earned under the first rules. */
+const JOB_FIRST = [1, 5, 15, 25], fixJob = (job, level) => (Number.isInteger(job) && job >= 0 && job <= 3 ? job : JOB_FIRST.filter((l) => level >= l).length - 1);
+/* The next tier when everything it asks for is done, otherwise 0. */
+const nextJob = (c) => (openLines(c).some((l) => (jobCheck(c, l) || {}).ok) ? (c.job || 0) + 1 : 0);
 const jobLine = (c) => JOB_LINES[c.cls][c.line === 1 ? 1 : 0];
 const jobName = (c, tier = c.job || 0) => jobLine(c).names[tier];
-/* Job Lv counts up from the level where the current tier opens, so it needs no save data of its own. */
-const jobLevel = (c) => Math.max(1, c.level - JOB_LEVEL[c.job || 0] + 1);
+/* Job Lv has its own experience and starts over with every job. */
+const jobLevel = (c) => clamp(Math.floor(+c.jlv) || 1, 1, JOB_CAP[c.job || 0]);
 const jobReady = (c) => {
     const n = nextJob(c);
     return n === 1 ? "Job change ready!" : n ? `Change job: ${jobName(c, n)}` : "";
@@ -1914,6 +2339,15 @@ function newCharacter(cls, name) {
         name: (name || "Wanderer").slice(0, 16),
         level: 1,
         job: 0,
+        jlv: 1,
+        jxp: 0,
+        skp: 0,
+        sk: {},
+        bar: [],
+        jq: {},
+        adv: {},
+        party: null,
+        pref: { invites: true, hud: true },
         xp: 0,
         asc: 0,
         gold: 50,
@@ -1986,7 +2420,38 @@ function repairCharacter(c) {
     out.level = clamp(Math.floor(out.level) || 1, 1, MAX_LEVEL);
     out.xp = Math.max(0, +out.xp || 0);
     out.gold = Math.max(0, Math.floor(+out.gold || 0));
+    /* A page still open from before Lv 60 cuts the level back to 30. The mark beside it puts that right. */
+    if (out.level === 30 && +c.lvx > 30)
+        out.level = clamp(Math.floor(+c.lvx), 1, MAX_LEVEL);
+    out.lvx = out.level;
     out.job = fixJob(c.job, out.level);
+    const had = Number.isFinite(+c.jlv) && +c.jlv >= 1, obj = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {});
+    out.jlv = clamp(had ? Math.floor(+c.jlv) : out.level - JOB_FIRST[out.job] + 1, 1, JOB_CAP[out.job]);
+    out.jxp = Math.max(0, Math.floor(+c.jxp || 0));
+    out.skp = had ? clamp(Math.floor(+c.skp || 0), 0, 999) : out.level - 1;
+    out.sk = {};
+    for (const k in obj(c.sk))
+        if (SKILLS[k] && SKILLS[k].cls === c.cls) {
+            const n = clamp(Math.floor(+c.sk[k] || 0), 0, SKILL_MAX - 1);
+            if (n)
+                out.sk[k] = n;
+        }
+    out.bar = (Array.isArray(c.bar) ? c.bar : [])
+        .slice(0, 4)
+        .map((k) => (SKILLS[k] && !SKILLS[k].stat && SKILLS[k].cls === c.cls ? k : null));
+    out.jq = {};
+    for (const k in obj(c.jq))
+        if (JOB_TRIALS[c.cls][k]) {
+            const n = clamp(Math.floor(+c.jq[k] || 0), 0, JOB_TRIALS[c.cls][k].need);
+            if (n)
+                out.jq[k] = n;
+        }
+    out.adv = {};
+    for (const k of [1, 2, 3])
+        if (+obj(c.adv)[k] > 0)
+            out.adv[k] = +c.adv[k];
+    out.party = fixParty(c.party);
+    out.pref = { invites: obj(c.pref).invites !== false, hud: obj(c.pref).hud !== false };
     return out;
 }
 const BAG_SIZE = 40;
@@ -2001,6 +2466,9 @@ function computeStats(c, b = {}) {
         for (const k in st)
             g[k] = (g[k] || 0) + st[k];
     }
+    const K = skillStats(c);
+    for (const k in K)
+        g[k] = (g[k] || 0) + K[k];
     const G = (k) => g[k] || 0, t = (id) => c.tal[id] || 0, s = {}, jb = JOB_BASE[c.job || 0] || 1;
     for (const a of ["str", "agi", "int", "vit"])
         s[a] = Math.round((C.base[a] + C.grow[a] * (L - 1)) * jb + (c.attr[a] || 0) + G(a));
@@ -2009,17 +2477,20 @@ function computeStats(c, b = {}) {
     s.critDmg = 150 + G("critDmg") + t("overheat") * 10 + t("keen") * 10;
     s.haste = G("haste") + s.int * 0.05 + (t("quickhands") + t("quickmind")) * 3 + (b.haste || 0);
     s.cdr = s.haste / (100 + s.haste);
-    s.armor = (G("armor") + s.str * 1.2 + 6) * (1 + t("ironhide") * 0.05);
+    s.armor = (G("armor") + s.str * 1.2 + 6) * (1 + t("ironhide") * 0.05) * (1 + G("armorPct") / 100);
     s.leech = Math.min(30, G("leech") + t("harvest") * 2 + (b.leech || 0));
     s.speedPct = Math.min(60, G("speed") + t("fleet") * 2);
     s.speed = C.speed * (1 + s.speedPct / 100) * (1 + (b.speed || 0) / 100);
     s.dmg = G("dmg") + (b.dmg || 0);
     s.gold = G("gold");
     s.hp = Math.round((C.hp + C.hpLvl * (L - 1) + s.vit * 9) * (1 + (G("hp") + t("warmblood") * 3 + t("ironhide") * 2) / 100));
-    s.regen = (1.2 + s.vit * 0.09 + G("regen")) * (1 + t("warmblood") * 0.1);
-    s.wd = G("wd") || 6;
+    s.regen = (1.2 + s.vit * 0.09 + G("regen")) * (1 + t("warmblood") * 0.1) * (1 + G("regenPct") / 100);
+    s.wd = (G("wd") || 6) * (1 + G("wdPct") / 100);
     s.power = s.wd * (1 + main * 0.009) * (1 + s.dmg / 100);
-    s.taken = 1 - t("unyielding") * 0.03;
+    s.taken = (1 - t("unyielding") * 0.03) * (1 - Math.min(30, G("ward")) / 100);
+    s.flow = 1 + G("flow") / 100;
+    s.area = 1 + G("area") / 100;
+    s.quick = 1 - Math.min(40, G("quick")) / 100;
     s.dr = Math.min(0.72, s.armor / (s.armor + 80 + 18 * L));
     s.uniq = {};
     for (const k of SLOTS)
@@ -2272,7 +2743,7 @@ class ClaudeProvider {
         return p;
     }
 }
-const progressOf = (c) => (c ? (c.asc || 0) * 1e8 + (c.level || 1) * 1e6 + Math.min(999999, c.xp || 0) : -1);
+const progressOf = (c) => (c ? (c.level || 1) * 1e8 + Math.min(99, c.asc || 0) * 1e6 + Math.min(999999, c.xp || 0) : -1);
 class SaveManager {
     constructor() {
         const raw = store.json(K_SAVE, null);
@@ -10060,7 +10531,7 @@ class World {
         return b;
     }
     levelAt(x, y, pl) {
-        const z = ZONES[this.zoneAt(x, y)], t = clamp((hyp(x, y) - HUB_R) / 3300, 0, 1), base = lerp(z.min, z.max - 1, t);
+        const z = ZONES[this.zoneAt(x, y)], t = clamp((hyp(x, y) - HUB_R) / 3300, 0, 1), base = lerp(z.min, (z.soft || z.max) - 1, t);
         return clamp(Math.round(Math.max(base, pl + irnd(-1, 1))), 1, z.max);
     }
     /* ---- chunk contents (props, camps, nodes) ---- */
@@ -11471,6 +11942,7 @@ class Game {
             card: new Signal(null),
             news: new Signal(null),
             path: new Signal(null),
+            pinv: new Signal(null),
         };
         this.path = null;
         this.farm = null;
@@ -11719,8 +12191,8 @@ class Game {
             state: "idle",
             st: 0,
             inv: 0,
-            cds: [0, 0, 0, 0, 0, 0],
-            cdm: [1, 1, 1, 1, 1, 1],
+            cds: Array(10).fill(0),
+            cdm: Array(10).fill(1),
             gcd: 0,
             gcdm: 1,
             charges: 2,
@@ -11869,6 +12341,7 @@ class Game {
         if (this.tick % 60 === 0) {
             this.gmTick();
             this.farmTick();
+            this.partyTick();
         }
         if (this.tick % 9 === 0)
             this.scan();
@@ -11977,7 +12450,7 @@ class Game {
             if (p[k] > 0)
                 p[k] -= dt;
         p.hurtT += dt;
-        for (let i = 0; i < 6; i++)
+        for (let i = 0; i < p.cds.length; i++)
             if (p.cds[i] > 0) {
                 p.cds[i] -= dt;
                 if (p.cds[i] <= 0 && CLASSES[c.cls].abilities[i] === "step" && p.charges < 2) {
@@ -11998,7 +12471,7 @@ class Game {
                 p.res = Math.max(0, p.res - 5 * dt);
         }
         else if (c.cls === "pyromancer")
-            p.res = Math.min(100, p.res + 7.5 * (1 + this.tal("furnace") * 0.12) * dt);
+            p.res = Math.min(100, p.res + 7.5 * (1 + this.tal("furnace") * 0.12) * s.flow * dt);
         else
             p.res = Math.min(100, p.res + 15 * dt);
         p.sta = Math.min(P_MAXSTA, p.sta + 27 * (1 + this.tal("fleet") * 0.06) * dt);
@@ -12216,7 +12689,7 @@ class Game {
         this.fx.push(a, 7);
         const U = this.s.uniq;
         if (U.timeweaver) {
-            for (let i = 1; i < 6; i++)
+            for (let i = 1; i < p.cds.length; i++)
                 p.cds[i] = Math.max(0, p.cds[i] - 1.2);
             this.fx.ring(p.x, p.y, 8, 46, 0.35, "#8ad8ff", 5);
         }
@@ -12328,7 +12801,7 @@ class Game {
     }
     /* ---- casting ---- */
     tryCast(i, aim) {
-        const p = this.p, c = this.c, id = CLASSES[c.cls].abilities[i], ab = ABILITIES[id];
+        const p = this.p, c = this.c, id = slotId(c, i), ab = ABILITIES[id];
         if (!ab || p.state !== "idle")
             return false;
         if (c.level < ab.lvl) {
@@ -12402,7 +12875,7 @@ class Game {
             p.face = Math.cos(a) > 0 ? 1 : -1;
         p.back = Math.sin(a) < -0.42;
         p.res -= cost;
-        const cd = ab.cd * (ab.basic ? 1 / (1 + this.s.haste / 100) : 1 - this.s.cdr) * (1 - jobMod(c, id, "cd"));
+        const cd = ab.cd * (ab.basic ? 1 / (1 + this.s.haste / 100) : 1 - this.s.cdr) * (1 - jobMod(c, id, "cd")) * (ab.job ? this.s.quick : 1);
         if (multi) {
             p.charges--;
             if (p.cds[i] <= 0) {
@@ -12415,8 +12888,12 @@ class Game {
             p.cdm[i] = cd;
         }
         p.gcd = p.gcdm = ab.basic ? Math.min(cd * 0.85, 0.26) : GCD / (1 + this.s.haste / 200);
-        if (this.net.mp)
-            this.net.cast(i, a, tx, ty, this.talBits());
+        if (this.net.mp) {
+            if (i < 6)
+                this.net.cast(i, a, tx, ty, this.talBits());
+            else
+                this.skillShow(id, a, tx, ty);
+        }
         if (id !== "vanish" && this.buffs.vanish)
             this.breakVanish();
         this.useAbility(id, a, tx, ty);
@@ -12448,7 +12925,7 @@ class Game {
         return { x: p.x + Math.cos(p.aim) * 20, y: p.y + Math.sin(p.aim) * 14, z: 30 };
     }
     area() {
-        return this.s.uniq.colossus ? 1.2 : 1;
+        return (this.s.uniq.colossus ? 1.2 : 1) * this.s.area;
     }
     jp(id) {
         return 1 + jobMod(this.c, id, "pow");
@@ -12691,6 +13168,8 @@ class Game {
                 break;
             }
             default:
+                if (SKILLS[id])
+                    this.useSkill(id, a, tx, ty);
                 break;
         }
     }
@@ -13003,7 +13482,7 @@ class Game {
         return n;
     }
     cutCds(v) {
-        for (let i = 1; i < 6; i++)
+        for (let i = 1; i < this.p.cds.length; i++)
             this.p.cds[i] = Math.max(0, this.p.cds[i] - v);
     }
     explode(x, y, r, o, col, big) {
@@ -13049,7 +13528,7 @@ class Game {
             m *= 1.12;
         if (e.mark > 0)
             m *= 1.25;
-        const de = elOf(e), em = elMul(s.el || (o.kind === "fire" ? "fire" : o.kind === "shadow" ? "shadow" : o.kind === "arcane" ? "ghost" : "neutral"), de);
+        const de = elOf(e), em = elMul(s.el || o.el || (o.kind === "fire" ? "fire" : o.kind === "shadow" ? "shadow" : o.kind === "arcane" ? "ghost" : "neutral"), de);
         m *= em * (1 + (s.vs[de] || 0) / 100);
         if (em !== 1 && !o.quiet && this.time - (this.elT || -9) > 2.5) {
             this.elT = this.time;
@@ -13309,19 +13788,21 @@ class Game {
         this.persist(e.boss || e.elite);
     }
     gainXp(v) {
-        const c = this.c, had = nextJob(c);
+        const c = this.c;
         v = Math.round(v);
         c.xp += v;
+        this.gainJob(v);
         if (this.p)
             this.fx.text(this.p.x, this.p.y, 74, `+${fmt(v)} XP`, "xp");
         let up = false;
         while (c.level < MAX_LEVEL && c.xp >= xpNeed(c.level)) {
             c.xp -= xpNeed(c.level);
             c.level++;
-            c.talentPts++;
-            c.attrPts += 3;
+            c.talentPts += talentTotal(c.level) - talentTotal(c.level - 1);
+            c.attrPts += attrTotal(c.level) - attrTotal(c.level - 1);
             up = true;
         }
+        c.lvx = c.level;
         if (c.level >= MAX_LEVEL)
             while (c.xp >= ASC_XP) {
                 c.xp -= ASC_XP;
@@ -13343,10 +13824,9 @@ class Game {
         for (let i = 0; i < 60; i++)
             F.ember(p.x, p.y, rnd(0, 60), "#ffd98a", { r: 34, up: 3, life: 1.4, s: 9 });
         const ab = Object.values(ABILITIES).find((a) => a.lvl === c.level && c.level > 1 && CLASSES[c.cls].abilities.includes(a.id));
-        this.banner(c.level >= MAX_LEVEL && c.asc ? `Ascension ${c.asc}` : `Level ${c.level}`, ab ? `${ab.name} unlocked` : "New talent and attribute points", "level");
+        this.banner(c.level >= MAX_LEVEL && c.asc ? `Ascension ${c.asc}` : `Level ${c.level}`, ab ? `${ab.name} unlocked` : c.level > TALENT_CAP ? "New attribute points" : "New talent and attribute points", "level");
         this.sig.levels.set(c.level);
-        if (!had && nextJob(c))
-            this.toast("Job change ready! Open your character.", "quest");
+        this.jobPing();
         this.changed();
         this.net.track();
         this.persist(true);
@@ -14168,6 +14648,12 @@ Object.assign(Game.prototype, {
             const z = this.zones[i];
             z.t += dt;
             z.next -= dt;
+            if (z.sk) {
+                z.sk(z, dt);
+                if (z.t >= z.dur)
+                    this.zones.splice(i, 1);
+                continue;
+            }
             if (z.vis) {
                 if (z.t >= z.dur)
                     this.zones.splice(i, 1);
@@ -15462,7 +15948,7 @@ Object.assign(Game.prototype, {
             if (this.world.solid(x, y) < 18)
                 continue;
             const ty = i < Math.ceil(n * 0.65) ? main : alt;
-            k.mobs.push(this.makeEnemy(ty, x, y, this.world.levelAt(x, y, this.c.level), {
+            k.mobs.push(this.makeEnemy(ty, x, y, this.world.levelAt(x, y, this.campLevel()), {
                 id: `${gk}.${ep}${i}`,
                 gk,
                 camp: k,
@@ -15473,7 +15959,7 @@ Object.assign(Game.prototype, {
         }
         if (rare) {
             const [nm, ty] = pick(RARES[k.z]);
-            k.mobs.push(this.makeEnemy(ty, k.x, k.y, this.world.levelAt(k.x, k.y, this.c.level) + 1, {
+            k.mobs.push(this.makeEnemy(ty, k.x, k.y, this.world.levelAt(k.x, k.y, this.campLevel()) + 1, {
                 id: `${gk}.${ep}r`,
                 gk,
                 camp: k,
@@ -16343,19 +16829,27 @@ Object.assign(Game.prototype, {
         this.c.pots[k] += 2;
         this.act("potion");
     },
-    /* One tier per press. Health keeps its share of the new maximum; nothing else about the hero changes. */
+    /* One tier per press, and only when Base Lv, Job Lv and the trial are all done. Health keeps its share of the new maximum; nothing else about the hero changes. */
     changeJob(line) {
-        const c = this.c, p = this.p, n = nextJob(c);
-        if (!n || !p || p.state === "dead")
+        const c = this.c, p = this.p, l = c.job ? c.line : line === 1 ? 1 : 0, k = l === 0 || l === 1 ? jobCheck(c, l) : null;
+        if (!k || !p || p.state === "dead")
             return false;
+        const n = k.tier;
+        if (!k.ok) {
+            this.toast(!k.base.ok ? `Needs Base Lv ${k.base.need}` : !k.jl.ok ? `Needs Job Lv ${k.jl.need}` : `Trial not finished: ${k.q.title}`, "warn");
+            this.snd.play("deny");
+            return false;
+        }
         if (this.combat > 0) {
             this.toast("You can't change jobs while in combat", "warn");
             this.snd.play("deny");
             return false;
         }
-        if (n === 1)
-            c.line = line === 1 ? 1 : 0;
+        c.line = l;
         c.job = n;
+        c.jlv = 1;
+        c.jxp = 0;
+        c.adv = { ...c.adv, [n]: Date.now() };
         this.recalc();
         this.snd.play("level");
         const F = this.fx;
@@ -16363,7 +16857,7 @@ Object.assign(Game.prototype, {
         F.flash(p.x, p.y, 30, 230, "#ffe6a8", 0.7);
         for (let i = 0; i < 50; i++)
             F.ember(p.x, p.y, rnd(0, 60), "#ffd98a", { r: 34, up: 3, life: 1.4, s: 9 });
-        this.banner(jobName(c), JOB_TIER[n], "level");
+        this.promoted(n);
         this.changed();
         this.persist(true);
         return true;
@@ -16405,7 +16899,7 @@ Object.assign(Game.prototype, {
     },
     respec() {
         const c = this.c;
-        if (!Object.keys(c.tal).length)
+        if (!Object.keys(c.tal).length && !Object.keys(c.sk || {}).length)
             return;
         if (!this.pay({ gold: this.respecCost() }))
             return;
@@ -16419,7 +16913,10 @@ Object.assign(Game.prototype, {
             a += c.attr[k];
         c.attr = { str: 0, agi: 0, int: 0, vit: 0 };
         c.attrPts += a;
-        this.toast("Talents and attributes reset", "quest");
+        for (const k in c.sk)
+            c.skp += c.sk[k];
+        c.sk = {};
+        this.toast("Talents, skills and attributes reset", "quest");
         this.act("open", true);
     },
 });
@@ -16534,7 +17031,7 @@ class Input {
         this.keys[c] = dn;
         if (!dn || e.repeat)
             return;
-        const M = { KeyC: "char", KeyK: "talents", KeyI: "bag", KeyM: "map" }[c];
+        const M = { KeyC: "char", KeyK: "talents", KeyI: "bag", KeyM: "map", KeyL: "skills", KeyP: "party" }[c];
         if (M) {
             g.modal(M);
             return;
@@ -16561,8 +17058,8 @@ class Input {
             g.setAuto(!g.c.auto);
         else if (c === "KeyG")
             g.toggleFarm();
-        else if (/^Digit[1-6]$/.test(c))
-            this.queue = { i: +c[5] - 1 };
+        else if (/^Digit[0-9]$/.test(c))
+            this.queue = { i: (+c[5] + 9) % 10 };
     }
     down(e) {
         const g = this.g;
@@ -16665,7 +17162,9 @@ class Input {
         e.preventDefault();
         e.stopPropagation();
         this.g.snd.unlock();
-        const id = CLASSES[this.g.c.cls].abilities[i], ab = ABILITIES[id];
+        const id = slotId(this.g.c, i), ab = ABILITIES[id];
+        if (!ab)
+            return;
         try {
             e.currentTarget.setPointerCapture(e.pointerId);
         }
@@ -16755,8 +17254,8 @@ class Input {
         }
         if (this.rmb)
             return { i: 1 };
-        for (let i = 5; i >= 1; i--)
-            if (this.keys["Digit" + (i + 1)])
+        for (let i = 9; i >= 1; i--)
+            if (this.keys["Digit" + ((i + 1) % 10)])
                 return { i };
         return null;
     }
@@ -19140,15 +19639,15 @@ Object.assign(Game.prototype, {
                 if (this.alive(q) && hyp(q.x - x, q.y - y) < 190)
                     near++;
             const f = { d, near, big: e.elite || !!e.boss, hp: p.hp / this.s.hp, res: p.res }, go = (i) => {
-                const ab = ABILITIES[CLASSES[c.cls].abilities[i]];
-                if (c.level < ab.lvl || p.cds[i] > 0 || p.res < ab.cost)
+                const ab = ABILITIES[slotId(c, i)];
+                if (!ab || c.level < ab.lvl || p.cds[i] > 0 || p.res < ab.cost)
                     return false;
                 p.autoA = a;
                 p.autoT = 0.28;
                 return this.tryCast(i, { a, k: ab.range ? clamp((d + 12) / ab.range, 0.1, 1) : 1 });
             };
             if (F.skills)
-                for (const [i, when] of FARM_SKILLS[c.cls])
+                for (const [i, when] of [...barOf(c).map((id, k) => [k + 6, id ? SKILLS[id].when : () => false]), ...FARM_SKILLS[c.cls]])
                     if (when(f) && go(i)) {
                         F.fight = d <= L;
                         return d <= L;
@@ -19626,12 +20125,14 @@ Object.assign(Game.prototype, {
             this.gmTouch();
         if (what === "level") {
             v = clamp(Math.round(+v) || 1, 1, MAX_LEVEL);
-            const d = v - c.level;
-            c.level = v;
+            const was = c.level;
+            c.level = c.lvx = v;
             c.xp = 0;
-            c.talentPts += d;
-            c.attrPts += d * 3;
-            c.job = Math.min(c.job || 0, jobMax(v));
+            c.talentPts += talentTotal(v) - talentTotal(was);
+            c.attrPts += attrTotal(v) - attrTotal(was);
+            if (v < was)
+                c.job = Math.min(c.job || 0, jobMax(v));
+            c.jlv = jobLevel(c);
             if (c.talentPts < 0) {
                 let n = c.talentPts;
                 for (const k in c.tal)
@@ -19648,13 +20149,24 @@ Object.assign(Game.prototype, {
             }
         }
         else if (what === "jobLv") {
-            this.gmDo("level", JOB_LEVEL[c.job || 0] + clamp(Math.round(+v) || 1, 1, 99) - 1);
-            return;
+            const jl = clamp(Math.round(+v) || 1, 1, JOB_CAP[c.job || 0]);
+            c.skp = Math.max(0, c.skp + Math.max(0, jl - jobLevel(c)));
+            c.jlv = jl;
+            c.jxp = 0;
+        }
+        else if (what === "trial") {
+            const k = jobCheck(c, v === 1 ? 1 : 0);
+            if (k)
+                c.jq = { ...c.jq, [k.q.key]: k.q.need };
         }
         else if (what === "job") {
             v = clamp(v, 0, 3);
             if (c.level < JOB_LEVEL[v])
                 this.gmDo("level", JOB_LEVEL[v]);
+            if (v !== c.job) {
+                c.jlv = 1;
+                c.jxp = 0;
+            }
             c.job = v;
             if (v && c.line !== 0 && c.line !== 1)
                 c.line = 0;
@@ -19795,6 +20307,692 @@ Object.assign(Game.prototype, {
         const e = this.find("boss." + x.b[0]), hx = num(x.c[0], -9000, 9000), hy = num(x.c[1], -9000, 9000);
         if (e && e.puppet === m.id && hyp(e.home.x - hx, e.home.y - hy) > 60)
             e.home = { x: hx, y: hy };
+    };
+}
+/* ---- Job Lv, trials, job changes and their news, and what every job skill does ---- */
+const SKILL_FX = {
+    /* k: power for the skill's rank. v: true when this is another player's skill, which is only shown. */
+    secondwind({ g, w, v, k }) {
+        w.castT = 0.35;
+        g.sfx("oath", w, 0.8);
+        g.fx.ring(w.x, w.y, 10, 100, 0.5, "#8fe08a", 12);
+        g.fx.burst(w.x, w.y, 22, 22, "#a8f09a", { sp: 110, up: 190, g: -40, s: 9 });
+        if (v)
+            return;
+        g.heal(g.s.hp * 0.15 * k);
+        w.res = Math.min(100, w.res + 25);
+    },
+    splitter({ g, w, a, v, k, K, pose, blast }) {
+        pose(0.34, true);
+        g.sfx("swing", w);
+        const x = w.x, y = w.y;
+        for (let i = 0; i < 4; i++)
+            g.after(0.1 + i * 0.1, () => {
+                const q = 62 + i * 62, X = x + Math.cos(a) * q, Y = y + Math.sin(a) * q;
+                g.fx.decal("crack", X, Y, 52 * K, "#ffb45a", 5);
+                g.sfx("slam", { x: X, y: Y }, 0.5);
+                blast(X, Y, 58 * K, { c: 1.1 * k, kind: "phys", stun: 0.6, kb: 40, heavy: i === 3 }, "#e0a860");
+            });
+        if (!v)
+            g.fx.shake(0.25);
+    },
+    lance({ g, w, a, v, k, pose }) {
+        pose(0.3, true);
+        g.sfx("dash", w);
+        g.sfx("wave", w, 0.7);
+        if (v) {
+            g.fx.beam(w.x, w.y, 24, w.x + Math.cos(a) * 300, w.y + Math.sin(a) * 300, 24, "#ffe0a0", 0.3, 7);
+            return;
+        }
+        g.rush(a, 300, 46, { c: 3.4 * k, kind: "phys", kb: 120, stun: 0.4, heavy: true }, "#ffe0a0");
+        g.fx.shake(0.25);
+    },
+    dragon({ g, w, a, v, k, K, zone }) {
+        w.castT = 0.9;
+        g.sfx("fireball", w);
+        zone({
+            x: w.x,
+            y: w.y,
+            r: 230 * K,
+            dur: 0.95,
+            a,
+            sk(z) {
+                if (z.next > 0)
+                    return;
+                z.next = 0.15;
+                const A = v ? a : g.p.aim;
+                z.x = w.x;
+                z.y = w.y;
+                g.sfx("fireball", w, 0.35);
+                for (let i = 0; i < 12; i++) {
+                    const q = A + rnd(-0.55, 0.55), s = rnd(330, 560);
+                    g.fx.add(w.x + Math.cos(q) * 18, w.y + Math.sin(q) * 14, 24, Math.cos(q) * s, Math.sin(q) * s, rnd(-10, 40), rnd(0.3, 0.5), rnd(18, 34), 4, Art.spark(i % 3 ? "#ff7a1a" : "#ffd06a"), { drag: 2 });
+                }
+                if (!v)
+                    g.arcHit(w.x, w.y, A, z.r, 0.62, { c: 1.15 * k, kind: "fire", burn: 0.3, kb: 14 });
+            },
+        });
+    },
+    cartswing({ g, w, a, v, k, K, pose }) {
+        pose(0.38, true);
+        g.sfx("whirl", w);
+        g.fx.slash(w.x, w.y, 22, a, 138 * K, 1.9, 0.32, "#f0c070", 1, 2);
+        g.fx.smoke(w.x + Math.cos(a) * 70, w.y + Math.sin(a) * 70, 4, 9, "#b89a70", { s: 22, a: 0.5, sp: 160 });
+        g.after(0.08, () => {
+            g.sfx("slam", w, 0.7);
+            if (!v) {
+                g.arcHit(w.x, w.y, a, 142 * K, 1.55, { c: 3 * k, kind: "phys", kb: 260, heavy: true });
+                g.fx.shake(0.3);
+            }
+        });
+    },
+    hammerfall({ g, w, tx, ty, v, k, K, blast }) {
+        w.castT = 0.4;
+        g.teles.push({
+            mine: true,
+            shape: "circle",
+            x: tx,
+            y: ty,
+            r: 118 * K,
+            t: 0,
+            dur: 0.6,
+            col: "#ffcf6a",
+            fire: () => {
+                g.fx.beam(tx, ty, 420, tx, ty, 6, "#ffe9b0", 0.28, 22);
+                g.fx.decal("crack", tx, ty, 100 * K, "#ffb45a", 7);
+                g.sfx("meteor", { x: tx, y: ty }, 0.8);
+                if (!v)
+                    g.fx.shake(0.5);
+                blast(tx, ty, 118 * K, { c: 4.2 * k, kind: "phys", stun: 1.4, kb: 70, heavy: true }, "#ffcf6a", true);
+            },
+        });
+    },
+    turret({ g, w, tx, ty, v, k, zone }) {
+        w.castT = 0.3;
+        g.sfx("forge", w, 0.7);
+        g.fx.smoke(tx, ty, 4, 8, "#b9b2a6", { s: 16, a: 0.5 });
+        zone({
+            x: tx,
+            y: ty,
+            r: 20,
+            dur: 12,
+            look: "turret",
+            col: "#ffcf6a",
+            a: 0,
+            sk(z) {
+                if (z.next > 0)
+                    return;
+                z.next = 0.5;
+                const e = g.nearFoe(z.x, z.y, 420);
+                if (!e)
+                    return;
+                z.a = Math.atan2(e.y - z.y, e.x - z.x);
+                z.shotT = z.t;
+                g.sfx("bolt", z, 0.35);
+                g.shoot({
+                    a: z.a,
+                    spd: 900,
+                    r: 9,
+                    life: 0.52,
+                    fx: "bolt",
+                    c: 0.6 * k,
+                    kind: "phys",
+                    kb: 6,
+                    col: "#ffcf6a",
+                    vis: v,
+                    o: { x: z.x + Math.cos(z.a) * 18, y: z.y + Math.sin(z.a) * 14, z: 30 },
+                });
+            },
+        });
+    },
+    arc({ g, w, tx, ty, v, k }) {
+        w.castT = 0.25;
+        const e = g.nearFoe(tx, ty, 260);
+        if (!e) {
+            g.sfx("zap", w, 0.6);
+            g.fx.beam(w.x, w.y, 30, tx, ty, 14, "#8ad8ff", 0.24, 3.4, 16);
+            return;
+        }
+        g.fx.beam(w.x, w.y, 30, e.x, e.y, (e.h || 40) * 0.5, "#8ad8ff", 0.26, 4, 16);
+        if (v) {
+            g.sfx("zap", e, 0.6);
+            g.fx.flash(e.x, e.y, 20, 50, "#8ad8ff", 0.2);
+            return;
+        }
+        g.chain(e, 3, 1.1 * k);
+    },
+    frostlance({ g, a, v, k, K, pose, w }) {
+        pose(0.3);
+        g.sfx("wave", w);
+        g.shoot({
+            a,
+            spd: 760,
+            r: 20 * K,
+            life: 0.8,
+            fx: "crescent",
+            c: 2.6 * k,
+            kind: "arcane",
+            el: "water",
+            chill: 3,
+            pierce: 99,
+            kb: 40,
+            heavy: true,
+            col: "#a8e4ff",
+            vis: v,
+        });
+        if (!v)
+            g.fx.push(a, 5);
+    },
+    stormcall({ g, w, tx, ty, v, k, K, blast }) {
+        w.castT = 0.6;
+        g.sfx("ult", w, 0.5);
+        g.fx.ring(tx, ty, 20, 170 * K, 0.7, "#9ab8ff", 12);
+        for (let i = 0; i < 10; i++)
+            g.after(0.25 + i * 0.16, () => {
+                let q = R() * TAU, r = Math.sqrt(R()) * 150 * K, x = tx + Math.cos(q) * r, y = ty + Math.sin(q) * r;
+                const e = chance(0.6) && g.nearFoe(tx, ty, 170 * K, true);
+                if (e) {
+                    x = e.x + rnd(-14, 14);
+                    y = e.y + rnd(-14, 14);
+                }
+                g.fx.beam(x + rnd(-40, 40), y, 460, x, y, 4, "#c4d8ff", 0.2, 6, 26);
+                g.sfx("zap", { x, y }, 0.7);
+                blast(x, y, 62 * K, { c: 1.2 * k, kind: "arcane", el: "wind", kb: 20 }, "#9ab8ff");
+            });
+    },
+    gravity({ g, w, tx, ty, v, k, K, zone, blast }) {
+        w.castT = 0.5;
+        g.sfx("portal", { x: tx, y: ty }, 0.7);
+        zone({
+            x: tx,
+            y: ty,
+            r: 190 * K,
+            dur: 2.5,
+            look: "well",
+            col: "#a06aff",
+            sk(z, dt) {
+                if (g.tick % 5 === 0) {
+                    const q = R() * TAU;
+                    g.fx.ember(z.x + Math.cos(q) * z.r, z.y + Math.sin(q) * z.r, 14, "#b98aff", { r: 6, s: 12, up: 0.3, life: 0.6 });
+                }
+                if (!v)
+                    g.near(z.x, z.y, z.r, (e) => {
+                        if (e.boss)
+                            return;
+                        const d = hyp(z.x - e.x, z.y - e.y);
+                        if (d > 16) {
+                            const s = 210 * dt;
+                            g.move(e, ((z.x - e.x) / d) * s, ((z.y - e.y) / d) * s, e.def.float);
+                        }
+                    });
+                if (z.t >= z.dur) {
+                    g.sfx("explode", z);
+                    if (!v)
+                        g.fx.shake(0.5);
+                    blast(z.x, z.y, 165 * K, { c: 6.2 * k, kind: "shadow", kb: 60, heavy: true }, "#a06aff", true);
+                }
+            },
+        });
+    },
+    mend({ g, w, v, k }) {
+        w.castT = 0.4;
+        g.sfx("ward", w);
+        g.fx.ring(w.x, w.y, 10, 260, 0.7, "#ffe9a0", 14);
+        g.fx.burst(w.x, w.y, 24, 26, "#fff0b0", { sp: 140, up: 200, g: -40, s: 9 });
+        g.mendFrom(w, v, 0.18 * k, 280);
+    },
+    sanctuary({ g, w, v, k, K, zone }) {
+        w.castT = 0.5;
+        g.sfx("ward", w);
+        zone({
+            x: w.x,
+            y: w.y,
+            r: 150 * K,
+            dur: 6,
+            look: "rune",
+            col: "#ffd97a",
+            sk(z) {
+                if (z.next > 0)
+                    return;
+                z.next = 0.5;
+                g.mendFrom({ ...z, id: w.id }, v, 0.015 * k, z.r, true);
+                if (!v)
+                    g.near(z.x, z.y, z.r, (e) => g.hit(e, { c: 0.8 * k, kind: "arcane", el: "holy", quiet: true, noProc: true }));
+            },
+        });
+    },
+    judgment({ g, w, tx, ty, v, k, K, blast }) {
+        w.castT = 0.7;
+        g.sfx("ult", w, 0.6);
+        g.fx.ring(tx, ty, 10, 140 * K, 0.6, "#ffe9a0", 12);
+        for (let i = 0; i < 3; i++)
+            g.after(0.4 + i * 0.35, () => {
+                g.fx.beam(tx, ty, 520, tx, ty, 2, "#fff3c4", 0.35, 34);
+                g.fx.flash(tx, ty, 40, 220, "#ffe9a0", 0.4);
+                g.sfx("meteor", { x: tx, y: ty }, 0.5);
+                if (!v)
+                    g.fx.shake(0.25);
+                blast(tx, ty, 125 * K, { c: 2.4 * k, kind: "arcane", el: "holy", stun: i === 2 ? 1 : 0, kb: i === 2 ? 90 : 0, heavy: true }, "#ffe08a", i === 2);
+            });
+    },
+    smoke({ g, w, v, k, K, blast }) {
+        g.sfx("vanish", w);
+        g.fx.smoke(w.x, w.y, 12, 18, "#5a5478", { s: 34, a: 0.8, sp: 170, life: 1 });
+        blast(w.x, w.y, 118 * K, { c: 1.2 * k, kind: "shadow", stun: 1, kb: 30 }, "#8a7cc0");
+        if (!v)
+            w.inv = Math.max(w.inv, 0.8);
+    },
+    venomstrike({ g, w, a, v, k, K, pose }) {
+        pose(0.26, true);
+        g.sfx("knives", w);
+        g.fx.slash(w.x, w.y, 26, a, 112 * K, 1.5, 0.24, "#8aff7a", 1, 1.6);
+        if (!v)
+            g.after(0.05, () => {
+                if (g.arcHit(w.x, w.y, a, 116 * K, 1.2, { c: 1.9 * k, kind: "shadow", kb: 40, poison: 1.8 * k, heavy: true }))
+                    g.fx.shake(0.15);
+            });
+    },
+    crosscut({ g, w, a, v, k, K, pose }) {
+        pose(0.24, true);
+        g.sfx("blink", w, 0.7);
+        if (!v)
+            g.rush(a, 120, 0);
+        for (const i of [0, 1])
+            g.after(0.05 + i * 0.13, () => {
+                g.sfx("swing", w);
+                g.fx.slash(w.x, w.y, 26, a + (i ? -0.35 : 0.35), 118 * K, 1.3, 0.22, i ? "#ff8ac0" : "#e0c0ff", i ? -1 : 1, 1.7);
+                if (!v)
+                    g.arcHit(w.x, w.y, a, 122 * K, 1.15, { c: 2.1 * k, kind: "shadow", kb: 24, heavy: true });
+            });
+    },
+    venomburst({ g, w, v, k, K }) {
+        w.castT = 0.3;
+        g.sfx("explode", w);
+        const r = 165 * K;
+        g.fx.ring(w.x, w.y, 14, r, 0.45, "#8aff7a", 22);
+        g.fx.smoke(w.x, w.y, 12, 16, "#5fae5a", { s: 32, a: 0.6, sp: 220 });
+        g.fx.flash(w.x, w.y, 20, r, "#8aff7a", 0.35);
+        if (v)
+            return;
+        g.fx.shake(0.3);
+        g.near(w.x, w.y, r, (e) => g.hit(e, {
+            c: (e.dots.poison ? 6.4 : 3.2) * k,
+            kind: "shadow",
+            kb: 60,
+            poison: 0.8,
+            heavy: true,
+            ang: Math.atan2(e.y - w.y, e.x - w.x),
+        }));
+    },
+    volley({ g, w, a, tx, ty, v, k, K, pose, blast }) {
+        pose(0.3);
+        g.sfx("knives", w);
+        for (let i = 0; i < 4; i++)
+            g.after(0.25 + i * 0.22, () => {
+                g.sfx("knives", { x: tx, y: ty }, 0.8);
+                for (let j = 0; j < 7; j++) {
+                    const q = R() * TAU, r = Math.sqrt(R()) * 115 * K, x = tx + Math.cos(q) * r, y = ty + Math.sin(q) * r;
+                    g.fx.beam(x - Math.cos(a) * 60, y, 190, x, y, 2, "#e8dcae", 0.16, 2.4);
+                }
+                blast(tx, ty, 120 * K, { c: 0.85 * k, kind: "phys", kb: 8 }, "#d8c88a");
+            });
+    },
+    blasttrap({ g, w, tx, ty, v, k, K, pose, zone, blast }) {
+        pose(0.3);
+        g.sfx("equip", w);
+        zone({
+            x: tx,
+            y: ty,
+            r: 70,
+            dur: v ? 14 : 20,
+            look: "mine",
+            col: "#ff8a4a",
+            sk(z) {
+                if (z.t < 0.4)
+                    return;
+                const e = g.nearFoe(z.x, z.y, 62, true);
+                if (!e)
+                    return;
+                z.t = z.dur;
+                g.sfx("meteor", z, 0.7);
+                if (!v)
+                    g.fx.shake(0.4);
+                blast(z.x, z.y, 135 * K, { c: 4.6 * k, kind: "fire", stun: 1, kb: 120, heavy: true }, "#ff8a4a", true);
+            },
+        });
+    },
+    hawk({ g, w, v, k, zone }) {
+        w.castT = 0.3;
+        g.sfx("wave", w, 0.7);
+        zone({
+            x: w.x,
+            y: w.y,
+            r: 24,
+            dur: 14,
+            look: "hawk",
+            col: "#ffd98a",
+            hx: w.x,
+            hy: w.y,
+            hz: 90,
+            sk(z, dt) {
+                if (w.gone || w.state === "dead") {
+                    z.t = z.dur;
+                    return;
+                }
+                z.x = w.x;
+                z.y = w.y;
+                if (z.next <= 0) {
+                    const e = g.nearFoe(w.x, w.y, 430);
+                    z.next = e ? 0.8 : 0.25;
+                    if (e) {
+                        z.foe2 = e;
+                        z.dive = 0.3;
+                    }
+                }
+                const e = z.foe2;
+                if (z.dive > 0 && e) {
+                    z.dive -= dt;
+                    if (!g.alive(e))
+                        z.dive = 0;
+                    else if (z.dive <= 0) {
+                        g.sfx("swing", e, 0.7);
+                        g.fx.slash(e.x, e.y, 26, R() * TAU, 46, 1.4, 0.18, "#ffe9b0", 1, 1.1);
+                        if (!v)
+                            g.hit(e, { c: 1.05 * k, kind: "phys", kb: 10 });
+                    }
+                }
+                const on = z.dive > 0 && e, X = on ? e.x : w.x + Math.cos(g.time * 2.2) * 46, Y = on ? e.y : w.y + Math.sin(g.time * 2.2) * 46;
+                z.hx = damp(z.hx, X, on ? 14 : 5, dt);
+                z.hy = damp(z.hy, Y, on ? 14 : 5, dt);
+                z.hz = damp(z.hz, on ? 26 : 92, on ? 12 : 5, dt);
+            },
+        });
+    },
+};
+Object.assign(Game.prototype, {
+    /* ===== casting ===== */
+    skillRun(id, w, a, tx, ty, v, rank) {
+        const g = this, K = v ? 1 : this.area(), pose = (d, both) => {
+            if (!v)
+                this.swingAnim(d, both);
+            else {
+                w.atk = 0;
+                w.atkD = d;
+                w.swing = -w.swing;
+                w.both = !!both;
+                w.aim = a;
+            }
+        };
+        const blast = (x, y, r, o, col, big) => {
+            this.fx.ring(x, y, r * 0.2, r, big ? 0.42 : 0.28, col, big ? 20 : 10);
+            this.fx.flash(x, y, 14, r * 1.1, col, big ? 0.32 : 0.2);
+            this.fx.burst(x, y, 12, big ? 34 : 10, col, { sp: r * 2.4, up: 220, s: big ? 12 : 8, life: 0.6 });
+            if (!v)
+                this.near(x, y, r, (e) => this.hit(e, { ...o, ang: Math.atan2(e.y - y, e.x - x) }));
+        };
+        const zone = (z) => {
+            if (this.zones.length < 160)
+                this.zones.push({ t: 0, next: 0, vis: v, ...z });
+        };
+        SKILL_FX[id]({ g, w, a, tx, ty, v, k: skillPow(rank), K, pose, blast, zone });
+    },
+    useSkill(id, a, tx, ty) {
+        this.skillRun(id, this.p, a, tx, ty, false, skillRank(this.c, id));
+    },
+    nearFoe(x, y, r, edge) {
+        let b = null, m = r;
+        for (const e of this.enemies) {
+            if (!this.alive(e) || e.hidden)
+                continue;
+            const d = hyp(e.x - x, e.y - y) - (edge ? e.r : 0);
+            if (d < m) {
+                m = d;
+                b = e;
+            }
+        }
+        return b;
+    },
+    /* Runs the hero forward through anything on the way, hitting each enemy once. Without a reach it stops in front of the first one. */
+    rush(a, len, r, o, col) {
+        const p = this.p, seen = new Set(), n = Math.ceil(len / 12), x0 = p.x, y0 = p.y;
+        for (let i = 0; i < n; i++) {
+            if (!r && this.nearFoe(p.x + Math.cos(a) * 20, p.y + Math.sin(a) * 20, 34, true))
+                break;
+            this.move(p, Math.cos(a) * 12, Math.sin(a) * 12);
+            if (i % 5 === 0)
+                this.view.ghost(p);
+            if (r)
+                this.near(p.x, p.y, r, (e) => {
+                    if (seen.has(e))
+                        return;
+                    seen.add(e);
+                    this.hit(e, { ...o, ang: a });
+                });
+        }
+        p.px = p.x;
+        p.py = p.y;
+        p.vx = p.vy = 0;
+        p.inv = Math.max(p.inv, 0.3);
+        for (const q of p.cape) {
+            q.x = p.x;
+            q.y = p.y;
+        }
+        if (col)
+            this.fx.beam(x0, y0, 24, p.x, p.y, 24, col, 0.3, 7);
+    },
+    /* Heals from your own light, or from a party member's. Everyone heals only themselves. */
+    mendFrom(w, v, part, r, quiet) {
+        const p = this.p;
+        if (!p || p.state === "dead" || (v && !this.inParty(w.id)) || hyp(p.x - w.x, p.y - w.y) > r)
+            return;
+        this.heal(this.s.hp * Math.min(0.4, part), quiet);
+        if (v && !quiet)
+            this.fx.burst(p.x, p.y, 24, 14, "#fff0b0", { sp: 90, up: 160, g: -40, s: 8 });
+    },
+    /* Shows a job skill to players in the same world. Old pages ignore the message. */
+    skillShow(id, a, tx, ty) {
+        if (this.net.mates.length)
+            this.gmPost("skill", { s: id, a: Math.round(a * 100), x: Math.round(tx), y: Math.round(ty), r: skillRank(this.c, id), n: uid() });
+    },
+    skillSeen(p) {
+        const m = p && this.net.peers.get(p.id), s = p && Object.prototype.hasOwnProperty.call(SKILLS, p.s) ? SKILLS[p.s] : null;
+        if (!m || !s || s.stat || s.cls !== m.cls || !this.p || this.world.kind !== "reach" || !this.net.here(m) || this.once("s", p))
+            return;
+        const now = Date.now();
+        m.skAt = (m.skAt || []).filter((t) => now - t < 5000);
+        if (m.skAt.length >= 6)
+            return;
+        m.skAt.push(now);
+        const a = num(p.a, -700, 700) / 100;
+        let tx = num(p.x, -9000, 9000), ty = num(p.y, -9000, 9000);
+        if (hyp(tx - m.x, ty - m.y) > 700) {
+            tx = m.x + Math.cos(a) * 200;
+            ty = m.y + Math.sin(a) * 200;
+        }
+        this.skillRun(s.id, m, a, tx, ty, true, clamp(Math.round(num(p.r, 1, SKILL_MAX, 1)), 1, SKILL_MAX));
+    },
+    /* True if this exact message was already taken: it can arrive on both connections. */
+    once(kind, p) {
+        const k = kind + p.id + ":" + cleanText(p.n, 30), S = this.msgSeen || (this.msgSeen = new Set());
+        if (S.has(k))
+            return true;
+        S.add(k);
+        if (S.size > 400)
+            S.delete(S.values().next().value);
+        return false;
+    },
+    /* ===== job levels, skill points, hotbar ===== */
+    gainJob(v) {
+        const c = this.c, t = c.job || 0;
+        if (!(v > 0))
+            return;
+        if (c.jlv >= JOB_CAP[t]) {
+            c.jxp = 0;
+            return;
+        }
+        c.jxp += v;
+        let up = 0;
+        while (c.jlv < JOB_CAP[t] && c.jxp >= jobXpNeed(t, c.jlv)) {
+            c.jxp -= jobXpNeed(t, c.jlv);
+            c.jlv++;
+            c.skp++;
+            up++;
+        }
+        if (!up)
+            return;
+        this.toast(`Job Lv ${c.jlv}. +${up} skill point${up > 1 ? "s" : ""}`, "quest");
+        this.jobPing();
+        this.changed();
+        this.persist();
+    },
+    jobPing() {
+        const c = this.c, k = c.cls + (c.job || 0) + c.name;
+        if (this.pinged === k || !nextJob(c))
+            return;
+        this.pinged = k;
+        this.toast("Job change ready! Open your character.", "quest");
+        this.snd.play("quest");
+    },
+    raiseSkill(id) {
+        const c = this.c, s = SKILLS[id];
+        if (!s || !skillsOf(c).includes(s) || c.skp < 1 || skillRank(c, id) >= SKILL_MAX) {
+            this.snd.play("deny");
+            return false;
+        }
+        c.skp--;
+        c.sk = { ...c.sk, [id]: skillRank(c, id) };
+        this.act("equip", true);
+        return true;
+    },
+    /* Moves a skill to another place on the hotbar. Cooldowns move with their skills. */
+    setBar(id, i) {
+        const c = this.c, B = barOf(c), j = B.indexOf(id), p = this.p;
+        if (j < 0 || i < 0 || i > 3 || i === j)
+            return;
+        [B[i], B[j]] = [B[j], B[i]];
+        c.bar = B;
+        if (p)
+            for (const L of [p.cds, p.cdm])
+                [L[i + 6], L[j + 6]] = [L[j + 6], L[i + 6]];
+        this.act("click", true);
+    },
+    /* A strong hero in the Caverns doesn't raise the monsters past a friend who came along. */
+    campLevel() {
+        const c = this.c, p = this.p;
+        if (c.level <= 30)
+            return c.level;
+        return Math.max(30, Math.min(c.level, ...this.net.mates.filter((m) => hyp(m.x - p.x, m.y - p.y) < 1700).map((m) => m.level)));
+    },
+    /* ===== trials ===== */
+    trialStep(kind, target, zone, n) {
+        const c = this.c, t = (c.job || 0) + 1;
+        if (t > 3)
+            return;
+        let any = false;
+        for (const l of openLines(c)) {
+            const q = jobTrial(c, l, t), have = trialHave(c, q);
+            if (have >= q.need)
+                continue;
+            const ok = q.kind === "mvp"
+                ? kind === "kill" && target === q.target
+                : q.kind === "dungeon"
+                    ? kind === "dungeon" && this.rift && this.rift.timed && this.rift.tier >= q.tier
+                    : kind === q.kind && target === q.target;
+            if (!ok)
+                continue;
+            any = true;
+            c.jq = { ...c.jq, [q.key]: Math.min(q.need, have + n) };
+            if (have + n >= q.need) {
+                this.toast(`Trial complete: ${q.title}`, "quest");
+                this.say("system", "", `Trial complete: ${q.title}. It opens ${JOB_LINES[c.cls][l].names[t]}.`);
+                this.snd.play("quest");
+                this.jobPing();
+                this.persist(true);
+            }
+        }
+        if (any)
+            this.changed();
+    },
+    /* ===== job change ===== */
+    promoted(n) {
+        const c = this.c, L = skillsAt(c.cls, c.line === 1 ? 1 : 0, n).map((s) => s.name), name = jobName(c);
+        this.snd.play("lootLegend");
+        this.banner(name, `New skills: ${L.join(" and ")}`, "promo");
+        this.toast(`You are now ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}`, "quest");
+        this.say("system", "", `${c.name} has advanced to ${name}!`);
+        setTimeout(() => this.showNews({ who: c.name, job: name, n: uid() }), 3700);
+        this.partyMe();
+        this.react("gz", 4);
+        if (this.net.on) {
+            this.jobOut = [
+                { tier: n, line: c.line === 1 ? 1 : 0, n: Date.now().toString(36) + Math.floor(R() * 1e6).toString(36), at: Date.now() },
+            ];
+            this.sendJob();
+        }
+    },
+    /* Sent once. If the connection is down it waits up to a minute, then gives up: reconnecting never sends it again. */
+    sendJob() {
+        clearTimeout(this.jobTimer);
+        const N = this.net, q = (this.jobOut || [])[0];
+        if (!q || !N.on || Date.now() - q.at > 60000) {
+            this.jobOut = [];
+            return;
+        }
+        if (N.joined && this.gmPost("job_up", { tier: q.tier, line: q.line, n: q.n })) {
+            this.jobOut = [];
+            return;
+        }
+        this.jobTimer = setTimeout(() => this.sendJob(), 2000);
+    },
+    /* From another player: someone in the shard, a real job, not seen before, at most two a minute each. The name comes from our own tables. */
+    jobNews(p) {
+        const m = p && this.net.peers.get(p.id), t = p && p.tier, l = p && p.line;
+        if (!m || !m.name || ![1, 2, 3].includes(t) || ![0, 1].includes(l) || !cleanText(p.n, 30) || this.once("j", p))
+            return;
+        const now = Date.now();
+        m.jobAt = (m.jobAt || []).filter((x) => now - x < 60000);
+        if (m.jobAt.length >= 2)
+            return;
+        m.jobAt.push(now);
+        const name = JOB_LINES[m.cls][l].names[t];
+        this.say("system", "", `${m.name} has advanced to ${name}!`);
+        this.toast(`${m.name} has advanced to ${name}!`, "quest");
+        this.snd.play("quest");
+        this.showNews({ who: m.name, job: name, n: p.n });
+    },
+});
+{
+    const quest = Game.prototype.quest;
+    Game.prototype.quest = function (kind, target, zone, n = 1) {
+        this.trialStep(kind, target, zone, n);
+        return quest.call(this, kind, target, zone, n);
+    };
+}
+{
+    const hit = Game.prototype.hit;
+    Game.prototype.hit = function (e, o) {
+        const r = hit.call(this, e, o);
+        if (o.chill && !e.dead)
+            e.chill = Math.max(e.chill || 0, o.chill);
+        return r;
+    };
+}
+/* The trial can be walked to from the quest list like any other quest. */
+{
+    const by = Game.prototype.questBy, have = Game.prototype.questHave;
+    Game.prototype.questBy = function (key) {
+        if (!/^job/.test(key || ""))
+            return by.call(this, key);
+        const c = this.c, t = (c.job || 0) + 1, q = t <= 3 && openLines(c).includes(+key[3]) ? jobTrial(c, +key[3], t) : null;
+        return !q || trialHave(c, q) >= q.need
+            ? null
+            : { ...q, id: key + t, kind: q.kind === "mvp" ? (q.zone === "rift" ? "dungeon" : "boss") : q.kind };
+    };
+    Game.prototype.questHave = function (key) {
+        if (!/^job/.test(key || ""))
+            return have.call(this, key);
+        const q = this.questBy(key);
+        return q ? trialHave(this.c, q) : -1;
     };
 }
 /* ---- MVP dungeons, card drops, and card news for everyone in the shard ---- */
@@ -20002,6 +21200,461 @@ Net.prototype.message = function (e, p) {
     }
     return netMessage.call(this, e, p);
 };
+/* ---- Party ----
+   One leader keeps the member list and sends it out with a rising number; everyone else follows the newest list. Members are known
+   by their hero, so a reload or a dropped connection keeps their place. If the leader is gone for a while, the first member still
+   here takes over. It travels as its own event on the connections the game already has, and works alone when there is no connection. */
+const PARTY_MAX = 6, PARTY_ASK = 45000, PARTY_GONE = 40000;
+const partyRow = (r) => {
+    if (!Array.isArray(r))
+        return null;
+    const h = cleanText(r[0], 24), cls = CLASSES[r[2]] ? r[2] : null;
+    return h && cls
+        ? {
+            h,
+            name: cleanText(r[1], 16) || "Wanderer",
+            cls,
+            level: Math.round(num(r[3], 1, MAX_LEVEL, 1)),
+            job: Math.round(num(r[4], 0, 3)),
+            line: r[5] === 1 ? 1 : 0,
+        }
+        : null;
+};
+const partyRows = (L) => L.map((m) => [m.h, m.name, m.cls, m.level, m.job, m.line]);
+/* A list from a save or the network, or null if it makes no sense. */
+function fixParty(o) {
+    if (!o || typeof o !== "object")
+        return null;
+    const id = cleanText(o.id, 24), lead = cleanText(o.lead, 24), seen = new Set(), L = (Array.isArray(o.L) ? o.L : [])
+        .slice(0, PARTY_MAX)
+        .map((m) => partyRow(Array.isArray(m) ? m : m && [m.h, m.name, m.cls, m.level, m.job, m.line]))
+        .filter((m) => m && !seen.has(m.h) && seen.add(m.h));
+    return id && L.some((m) => m.h === lead) ? { id, lead, v: Math.round(num(o.v, 0, 1e9)), L } : null;
+}
+Object.assign(Game.prototype, {
+    myHero() {
+        return this.net.heroKey();
+    },
+    myRow() {
+        const c = this.c;
+        return { h: this.myHero(), name: c.name, cls: c.cls, level: c.level, job: c.job || 0, line: c.line === 1 ? 1 : 0 };
+    },
+    leads() {
+        const P = this.c && this.c.party;
+        return !!P && P.lead === this.myHero();
+    },
+    /* The live player behind a member, if they are in the shard. */
+    partyPeer(h) {
+        for (const m of this.net.peers.values())
+            if (m.name && m.hero === h)
+                return m;
+        return null;
+    },
+    inParty(id) {
+        const P = this.c && this.c.party, m = this.net.peers.get(id);
+        return !!P && !!m && P.L.some((x) => x.h === m.hero);
+    },
+    partySend(o) {
+        return this.net.on && this.net.peers.size > 0 && this.gmPost("party", { ...o, n: uid() });
+    },
+    partySet(P) {
+        this.c.party = P;
+        this.changed();
+        this.persist(true);
+    },
+    /* Leader only: numbers the list and sends it. partyBack marks a hero who came back, after a reload or a lost connection, and has not changed the party since. */
+    partyPush(L, lead = this.myHero(), up = 1) {
+        const P = this.c.party, N = { id: P.id, lead, v: P.v + up, L };
+        this.partyBack = 0;
+        this.partySend({ t: "list", p: N.id, v: N.v, lead, L: partyRows(L) });
+        return N;
+    },
+    partyNo(t) {
+        this.toast(t, "warn");
+        this.snd.play("deny");
+        return false;
+    },
+    partyCreate() {
+        if (!this.c || this.c.party)
+            return false;
+        this.partySet({ id: uid() + Math.floor(R() * 1e6).toString(36), lead: this.myHero(), v: 1, L: [this.myRow()] });
+        this.toast("Party created", "quest");
+        this.snd.play("quest");
+        return true;
+    },
+    /* who: a player in the shard, or a name or ID typed by hand. */
+    partyInvite(who) {
+        if (!this.c)
+            return false;
+        const m = typeof who === "string" ? this.findPlayer(who) : who;
+        if (!m)
+            return this.partyNo(this.net.joined ? "Nobody by that name or ID is in this shard" : "You are offline. Invites need the shard.");
+        if (!this.c.party)
+            this.partyCreate();
+        const P = this.c.party;
+        if (!this.leads())
+            return this.partyNo("Only the leader can invite");
+        if (P.L.some((x) => x.h === m.hero))
+            return this.partyNo(`${m.name} is already in your party`);
+        if (P.L.length >= PARTY_MAX)
+            return this.partyNo(`A party holds ${PARTY_MAX} players`);
+        const A = this.asked || (this.asked = new Map()), was = A.get(m.hero);
+        if (was && Date.now() - was < 10000)
+            return this.partyNo(`${m.name} already has your invite`);
+        if (!this.partySend({ t: "ask", to: m.id, p: P.id, c: P.L.length }))
+            return this.partyNo("The connection is not ready. Try again in a moment.");
+        A.set(m.hero, Date.now());
+        this.toast(`Invite sent to ${m.name}`, "info");
+        this.snd.play("click");
+        return true;
+    },
+    /* An exact ID wins, then an exact name, then the start of a name if only one fits. */
+    findPlayer(q) {
+        const t = cleanText(q, 24).toLowerCase().replace(/^#/, ""), L = [...this.net.peers.values()].filter((m) => m.name);
+        if (!t)
+            return null;
+        const id = L.find((m) => playerId(m.hero).toLowerCase() === t), nm = L.filter((m) => m.name.toLowerCase() === t), st = L.filter((m) => m.name.toLowerCase().startsWith(t));
+        return id || nm[0] || (st.length === 1 ? st[0] : null);
+    },
+    partyAnswer(yes) {
+        const q = this.sig.pinv.v;
+        if (!q)
+            return;
+        this.sig.pinv.set(null);
+        if (!yes) {
+            this.partySend({ t: "no", to: q.from, p: q.p });
+            this.snd.play("click");
+            return;
+        }
+        if (this.c.party && this.c.party.L.length > 1) {
+            this.partyNo("Leave your party first");
+            return;
+        }
+        this.joining = { p: q.p, from: q.from, at: Date.now() };
+        if (!this.partySend({ t: "yes", to: q.from, p: q.p, me: partyRows([this.myRow()])[0] })) {
+            this.joining = null;
+            this.partyNo("The connection dropped. Ask for a new invite.");
+        }
+        else
+            this.snd.play("quest");
+    },
+    partyKick(h) {
+        const P = this.c && this.c.party;
+        if (!P || !this.leads() || h === this.myHero())
+            return false;
+        const m = P.L.find((x) => x.h === h);
+        if (!m)
+            return false;
+        this.partySet(this.partyPush(P.L.filter((x) => x !== m)));
+        if (this.asked)
+            this.asked.delete(h);
+        this.toast(`${m.name} was removed from the party`, "info");
+        return true;
+    },
+    partyLead(h) {
+        const P = this.c && this.c.party;
+        if (!P || !this.leads() || h === this.myHero() || !P.L.some((x) => x.h === h))
+            return false;
+        this.partySet(this.partyPush(P.L, h));
+        this.toast(`${P.L.find((x) => x.h === h).name} now leads the party`, "info");
+        return true;
+    },
+    /* A leader who leaves hands over first: to someone who is here if possible. */
+    partyLeave() {
+        const P = this.c && this.c.party;
+        if (!P)
+            return;
+        const me = this.myHero(), L = P.L.filter((x) => x.h !== me);
+        if (L.length) {
+            if (this.leads())
+                this.partyPush(L, (L.find((x) => this.partyPeer(x.h)) || L[0]).h);
+            else
+                this.partySend({ t: "bye", p: P.id });
+        }
+        this.partySet(null);
+        this.toast("You left the party", "info");
+        this.snd.play("click");
+    },
+    partyDisband() {
+        const P = this.c && this.c.party;
+        if (!P || !this.leads())
+            return;
+        this.partySend({ t: "end", p: P.id });
+        this.partySet(null);
+        this.toast("Party disbanded", "info");
+        this.snd.play("click");
+    },
+    /* My own level or job changed: keep my row fresh, and tell the others about the job. */
+    partyMe() {
+        const P = this.c && this.c.party;
+        if (!P)
+            return;
+        const r = this.myRow(), i = P.L.findIndex((x) => x.h === r.h);
+        if (i < 0 || JSON.stringify(P.L[i]) === JSON.stringify(r))
+            return;
+        const job = P.L[i].job !== r.job || P.L[i].line !== r.line;
+        P.L = P.L.map((x, k) => (k === i ? r : x));
+        this.changed();
+        if (job && P.L.length > 1)
+            this.partySend({ t: "me", p: P.id, me: partyRows([r])[0] });
+    },
+    /* Once a second. */
+    partyTick() {
+        const q = this.sig.pinv.v;
+        if (q && Date.now() - q.at > PARTY_ASK)
+            this.sig.pinv.set(null);
+        if (this.joining && Date.now() - this.joining.at > 15000) {
+            this.joining = null;
+            this.toast("The party did not answer", "warn");
+        }
+        const P = this.c && this.c.party;
+        if (!P || !this.p)
+            return;
+        this.partyMe();
+        const N = this.net, me = this.myHero();
+        if (!N.on || !N.joined) {
+            this.leadGone = 0;
+            this.partyWho = "";
+            this.partyOff = true;
+            return;
+        }
+        if (this.partyOff) {
+            this.partyOff = false;
+            if (P.L.length > 1)
+                this.partyBack = Date.now();
+        }
+        for (const x of P.L) {
+            const m = this.partyPeer(x.h);
+            if (m && m.level !== x.level) {
+                x.level = m.level;
+                this.changed();
+            }
+        }
+        /* Someone from the party appeared, maybe after a reload: compare lists. */
+        const who = P.L.filter((x) => this.partyPeer(x.h))
+            .map((x) => x.h)
+            .join();
+        if (who !== (this.partyWho || "")) {
+            const more = who.length > (this.partyWho || "").length;
+            this.partyWho = who;
+            if (more)
+                this.partySend({ t: "hi", p: P.id, v: P.v });
+            this.changed();
+        }
+        if (!this.leads() && !this.partyPeer(P.lead)) {
+            this.leadGone = this.leadGone || Date.now();
+            const first = P.L.find((x) => x.h === this.myHero() || (x.h !== P.lead && this.partyPeer(x.h)));
+            if (Date.now() - this.leadGone > PARTY_GONE &&
+                first &&
+                first.h === this.myHero() &&
+                P.L.some((x) => x.h !== this.myHero() && this.partyPeer(x.h))) {
+                this.leadGone = 0;
+                this.partySet(this.partyPush(P.L, me, 20));
+                this.toast("The leader is away. You lead the party now.", "quest");
+            }
+        }
+        else
+            this.leadGone = 0;
+        /* In the open world health travels with movement. Inside a rift nothing does, so send it now and then. */
+        if (this.rift && who && this.tick % 180 < 60) {
+            const h = Math.round(clamp(this.p.hp / this.s.hp, 0, 1) * 100), d = this.p.state === "dead" ? 1 : 0;
+            if (this.hpSent !== h + "." + d) {
+                this.hpSent = h + "." + d;
+                this.partySend({ t: "hp", p: P.id, h, d });
+            }
+        }
+    },
+    /* What to show for a member: health from 0 to 1, or a word. */
+    partyState(x) {
+        if (x.h === this.myHero())
+            return { on: true, f: this.p ? clamp(this.p.hp / this.s.hp, 0, 1) : 1, dead: !!this.p && this.p.state === "dead", text: "" };
+        const m = this.partyPeer(x.h);
+        if (!m)
+            return { on: false, f: 0, text: "Offline" };
+        const s = this.partyHp && this.partyHp.get(x.h), rift = m.zone === "rift", p = rift && s && Date.now() - s.at < 60000 ? s : null;
+        return {
+            on: true,
+            m,
+            f: p ? p.f : clamp(m.hp / (m.max || 1), 0, 1),
+            dead: p ? p.dead : m.state === "dead" || m.hp <= 0,
+            text: rift ? "In a rift" : m.away ? "Away" : "",
+        };
+    },
+    partyTake(p) {
+        const m = p && this.net.peers.get(p.id), c = this.c;
+        if (!m || !m.name || !m.hero || !c || !this.p || typeof p.t !== "string" || !cleanText(p.n, 30) || this.once("p", p))
+            return;
+        const now = Date.now();
+        m.ptAt = (m.ptAt || []).filter((t) => now - t < 5000);
+        if (m.ptAt.length >= 14)
+            return;
+        m.ptAt.push(now);
+        if (p.to && p.to !== this.net.id)
+            return;
+        const P = c.party, id = cleanText(p.p, 24), mine = !!P && P.id === id, me = this.myHero(), has = (h) => P.L.some((x) => x.h === h);
+        if (!id)
+            return;
+        if (p.t === "ask") {
+            if (!p.to)
+                return;
+            if (!c.pref.invites || (P && P.L.length > 1) || this.sig.pinv.v || (m.askAt && now - m.askAt < 3000)) {
+                this.partySend({ t: "no", to: m.id, p: id, why: "busy" });
+                return;
+            }
+            m.askAt = now;
+            this.sig.pinv.set({ from: m.id, name: m.name, cls: m.cls, level: m.level, p: id, c: Math.round(num(p.c, 1, PARTY_MAX, 1)), at: now });
+            this.say("system", "", `${m.name} invites you to a party.`);
+            this.snd.play("quest");
+            return;
+        }
+        if (p.t === "no") {
+            if (this.asked && this.asked.has(m.hero) && mine) {
+                this.toast(p.why === "busy" ? `${m.name} can't join a party right now` : p.why === "full" ? "That party is full" : `${m.name} declined`, "info");
+                this.asked.delete(m.hero);
+            }
+            else if (this.joining && this.joining.p === id && this.joining.from === m.id) {
+                this.joining = null;
+                this.toast("That invite is no longer open", "warn");
+            }
+            return;
+        }
+        if (p.t === "yes") {
+            const at = this.asked && this.asked.get(m.hero), r = partyRow(p.me);
+            if (!mine || !this.leads() || !at || now - at > PARTY_ASK + 15000 || !r || P.L.length >= PARTY_MAX) {
+                this.partySend({ t: "no", to: m.id, p: id, why: "full" });
+                return;
+            }
+            this.asked.delete(m.hero);
+            r.h = m.hero;
+            r.cls = m.cls;
+            r.name = m.name;
+            this.partySet(this.partyPush([...P.L.filter((x) => x.h !== m.hero), r]));
+            this.toast(`${m.name} joined the party`, "quest");
+            this.snd.play("quest");
+            return;
+        }
+        if (p.t === "list") {
+            const N = fixParty({ id, lead: p.lead, v: p.v, L: p.L });
+            if (!N)
+                return;
+            const J = this.joining;
+            if (J && J.p === id && J.from === m.id && N.L.some((x) => x.h === me)) {
+                this.joining = null;
+                this.partySet(N);
+                this.partyWho = "";
+                this.toast("You joined the party", "quest");
+                this.snd.play("quest");
+                return;
+            }
+            if (!mine) {
+                if (N.L.some((x) => x.h === me))
+                    this.partySend({ t: "bye", to: m.id, p: id });
+                return;
+            }
+            if (!(N.v > P.v) || !has(m.hero))
+                return;
+            /* Only the leader changes the list. While the leader is away the next in line may, and a leader who comes back accepts that. */
+            const away = P.lead === me ? !!this.partyBack && now - this.partyBack < 60000 : !this.partyPeer(P.lead);
+            if (m.hero !== P.lead && !(away && N.lead === m.hero))
+                return;
+            if (!N.L.some((x) => x.h === me)) {
+                this.partySet(null);
+                this.toast("You were removed from the party", "warn");
+                this.snd.play("deny");
+                return;
+            }
+            if (N.lead !== P.lead)
+                this.toast(N.lead === me ? "You lead the party now" : `${N.L.find((x) => x.h === N.lead).name} leads the party now`, "quest");
+            for (const x of N.L)
+                if (!has(x.h) && x.h !== me)
+                    this.toast(`${x.name} joined the party`, "info");
+            this.partySet(N);
+            return;
+        }
+        if (!mine)
+            return;
+        if (p.t === "hi") {
+            if (this.leads() || !this.partyPeer(P.lead)) {
+                if (num(p.v, 0, 1e9) !== P.v || !has(m.hero))
+                    this.partySend({ t: "list", to: m.id, p: P.id, v: P.v, lead: P.lead, L: partyRows(P.L) });
+            }
+            return;
+        }
+        if (!has(m.hero))
+            return;
+        if (p.t === "bye" && this.leads()) {
+            this.partySet(this.partyPush(P.L.filter((x) => x.h !== m.hero)));
+            this.toast(`${m.name} left the party`, "info");
+        }
+        else if (p.t === "end" && m.hero === P.lead) {
+            this.partySet(null);
+            this.toast("The party was disbanded", "info");
+        }
+        else if (p.t === "me") {
+            const r = partyRow(p.me);
+            if (!r)
+                return;
+            r.h = m.hero;
+            r.name = m.name;
+            r.cls = m.cls;
+            P.L = P.L.map((x) => (x.h === m.hero ? r : x));
+            this.changed();
+        }
+        else if (p.t === "hp") {
+            (this.partyHp || (this.partyHp = new Map())).set(m.hero, { f: num(p.h, 0, 100) / 100, dead: p.d === 1, at: now });
+        }
+    },
+});
+/* A short ID to tell two players with the same name apart. */
+const playerId = (h) => String(h || "")
+    .replace(/[^a-z0-9]/gi, "")
+    .slice(-6)
+    .toUpperCase()
+    .padStart(4, "0");
+{
+    const start = Game.prototype.start;
+    Game.prototype.start = function (cls, name) {
+        this.partyBack = 0;
+        this.partyWho = "";
+        this.leadGone = 0;
+        this.joining = null;
+        this.asked = new Map();
+        this.sig.pinv.set(null);
+        start.call(this, cls, name);
+        const P = this.c && this.c.party;
+        if (P && !P.L.some((x) => x.h === this.myHero()))
+            this.c.party = null;
+        else if (P)
+            this.partyBack = Date.now();
+    };
+}
+{
+    const quit = Game.prototype.quit;
+    Game.prototype.quit = function () {
+        this.sig.pinv.set(null);
+        this.jobOut = [];
+        return quit.call(this);
+    };
+}
+/* Party, job news and job skills are their own events. Everything else goes on as before. */
+{
+    const NEW = { party: "partyTake", job_up: "jobNews", skill: "skillSeen" }, msg = Net.prototype.message;
+    Net.prototype.message = function (e, p) {
+        if (NEW[e]) {
+            this.g[NEW[e]](p);
+            return;
+        }
+        return msg.call(this, e, p);
+    };
+    const sh = Game.prototype.mateShout;
+    Game.prototype.mateShout = function (m, p) {
+        if (NEW[p.k]) {
+            this[NEW[p.k]]({ ...p, id: m.id });
+            return;
+        }
+        return sh.call(this, m, p);
+    };
+}
 /* ---- Auto-attack, and walking to a quest by itself ---- */
 const WALK_CELL = 48, WALK_N = 220, AUTO_REACH = { bladeweaver: 84, pyromancer: 460, shadowstalker: 390 };
 Object.assign(Game.prototype, {
@@ -21761,7 +23414,10 @@ class View {
             G(q[0], q[1], q[2], q[3], q[4]);
         this.glows.length = 0;
         for (const z of g.zones) {
-            if (z.kind === "snare") {
+            if (z.look) {
+                this.skillZone(c, z, t, G);
+            }
+            else if (z.kind === "snare") {
                 const u = clamp(z.t / z.arm, 0, 1);
                 c.globalAlpha = 1;
                 if (u < 1) {
@@ -23093,6 +24749,197 @@ Object.assign(View.prototype, {
         c.fill();
     },
 });
+/* ---- things job skills leave in the world: turret, hawk, traps, hallowed ground ---- */
+Object.assign(View.prototype, {
+    skillZone(c, z, t, G) {
+        if (!this.vis(z.hx || z.x, z.hy || z.y, z.r + 120))
+            return;
+        const a = Math.min(1, z.t * 5, (z.dur - z.t) * 3), y = z.y * TILT;
+        c.save();
+        c.globalAlpha = a;
+        c.lineJoin = c.lineCap = "round";
+        c.strokeStyle = "#3f2a1c";
+        if (z.look === "rune") {
+            this.flat(c, Art.rune(z.col, 2), z.x, z.y, z.r, t * 0.35, 0.75 * a, true);
+            this.flat(c, Art.rune(z.col, 0), z.x, z.y, z.r * 0.62, -t * 0.5, 0.6 * a, true);
+            G(z.x, y, z.r * 0.9, z.col, 0.3 * a);
+            if (chance(0.25)) {
+                const q = R() * TAU, r = Math.sqrt(R()) * z.r;
+                this.g.fx.ember(z.x + Math.cos(q) * r, z.y + Math.sin(q) * r, 2, "#fff0b0", { r: 4, s: 7, up: 1, life: 1 });
+            }
+        }
+        else if (z.look === "well") {
+            for (let i = 0; i < 3; i++)
+                this.flat(c, Art.rune(z.col, i % 3), z.x, z.y, z.r * (1 - ((t * 0.7 + i / 3) % 1)), -t * 2.4 - i, 0.7 * a, true);
+            G(z.x, y - 14, 62, z.col, 0.7 * a);
+            c.globalAlpha = a;
+            c.fillStyle = "#2a1838";
+            c.beginPath();
+            c.ellipse(z.x, y - 12, 20, 15, 0, 0, TAU);
+            c.fill();
+        }
+        else if (z.look === "mine") {
+            const on = Math.sin(t * 7) > 0;
+            c.fillStyle = "#6a4a34";
+            c.lineWidth = 2;
+            c.beginPath();
+            c.ellipse(z.x, y, 13, 8, 0, 0, TAU);
+            c.fill();
+            c.stroke();
+            c.fillStyle = on ? "#ffb04a" : "#a8482a";
+            c.beginPath();
+            c.ellipse(z.x, y - 3, 5, 3.4, 0, 0, TAU);
+            c.fill();
+            if (on)
+                G(z.x, y - 3, 22, z.col, 0.6 * a);
+        }
+        else if (z.look === "turret") {
+            const k = z.t - (z.shotT || -9) < 0.12 ? 4 : 0, ax = Math.cos(z.a), ay = Math.sin(z.a) * TILT;
+            c.drawImage(Art.shadow(), z.x - 26, y - 10, 52, 22);
+            c.lineWidth = 2.2;
+            c.strokeStyle = "#5a3a24";
+            c.lineWidth = 5;
+            for (const q of [-15, 0, 15]) {
+                c.beginPath();
+                c.moveTo(z.x, y - 18);
+                c.lineTo(z.x + q, y + (q ? 2 : 6));
+                c.stroke();
+            }
+            c.strokeStyle = "#3f2a1c";
+            c.lineWidth = 11;
+            c.beginPath();
+            c.moveTo(z.x - ax * k, y - 28 - ay * k);
+            c.lineTo(z.x + ax * (24 - k), y - 28 + ay * (24 - k));
+            c.stroke();
+            c.strokeStyle = "#c9964a";
+            c.lineWidth = 7;
+            c.stroke();
+            c.fillStyle = "#a8743a";
+            c.strokeStyle = "#3f2a1c";
+            c.lineWidth = 2;
+            c.beginPath();
+            c.ellipse(z.x, y - 27, 13, 12, 0, 0, TAU);
+            c.fill();
+            c.stroke();
+            c.fillStyle = "#ffe9a8";
+            c.beginPath();
+            c.arc(z.x, y - 30, 4, 0, TAU);
+            c.fill();
+            G(z.x, y - 30, 26, z.col, 0.5 * a);
+        }
+        else if (z.look === "hawk") {
+            const x = z.hx, h = z.hy * TILT - z.hz, f = Math.sin(t * 14) * 9, d = z.foe2 && z.foe2.x < x ? -1 : 1;
+            c.globalAlpha = 0.35 * a;
+            c.drawImage(Art.shadow(), x - 14, z.hy * TILT - 5, 28, 11);
+            c.globalAlpha = a;
+            c.translate(x, h);
+            c.scale(d, 1);
+            c.lineWidth = 1.8;
+            c.fillStyle = "#a8743a";
+            for (const s of [-1, 1]) {
+                c.beginPath();
+                c.moveTo(-2, 0);
+                c.quadraticCurveTo(-8 + s * 3, -10 - f * 0.6, -24 + s * 6, -6 - f);
+                c.quadraticCurveTo(-12, 2, 4, 3);
+                c.closePath();
+                c.fill();
+                c.stroke();
+            }
+            c.fillStyle = "#e8cf9a";
+            c.beginPath();
+            c.ellipse(0, 1, 11, 5.4, 0.1, 0, TAU);
+            c.fill();
+            c.stroke();
+            c.fillStyle = "#fff6dc";
+            c.beginPath();
+            c.arc(10, -2, 4.6, 0, TAU);
+            c.fill();
+            c.stroke();
+            c.fillStyle = "#e0901e";
+            poly(c, [14, -2, 19, 0, 13, 1]);
+            c.fill();
+        }
+        c.restore();
+        c.globalAlpha = 1;
+        c.globalCompositeOperation = "source-over";
+    },
+});
+/* Skill icons: a plain glyph on the same painted ground as every other icon. Passives wear a ring. */
+const SKILL_ART = {
+    secondwind: ["#3f7a4a", "#d8ffc8", "M32 52C14 40 10 28 18 20c6-5 12-1 14 5 2-6 8-10 14-5 8 8 4 20-14 32z"],
+    grit: ["#7a4a2a", "#ffe0b0", "M18 34V22h7v-4h7v2h7v4h6v14l-7 12H25z"],
+    splitter: ["#7a5424", "#ffd98a", "M8 44l10-6 6 8 8-18 6 14 8-12 10 14M20 24l4-10M34 18l2-10M48 22l6-8"],
+    swordart: ["#6a2f34", "#ffe4d0", "M46 10l-3 11-19 19-6-6 19-19zM14 34l14 14M20 42l-9 9"],
+    lance: ["#4a5a7a", "#fff0c4", "M8 54L48 14M56 6l-4 16-12-4zM14 38l12 12"],
+    plate: ["#5a6070", "#e8eef8", "M32 8l20 8c0 22-6 32-20 40C18 48 12 38 12 16zM32 8v48M13 28h38"],
+    dragon: ["#8a2c14", "#ffc870", "M8 32c10-14 22-18 34-14l10-8-2 14c4 4 6 8 6 8s-10 0-14 4c-10 8-22 6-34-4zM40 24v2"],
+    runecraft: ["#5a3a7a", "#e8d0ff", "M32 8l18 24-18 24-18-24zM32 20v24M24 28l16 8M40 28l-16 8"],
+    cartswing: ["#7a5a2c", "#ffe0a0", "M8 20h8l6 20h26l6-16H19M26 50v.1M44 50v.1"],
+    haggle: ["#8a6a1c", "#fff0b0", "M32 12a20 20 0 1 0 .1 0M38 24c-3-4-13-3-12 3 1 5 12 3 12 9 0 5-10 6-13 1M32 19v26"],
+    hammerfall: ["#6a4a34", "#ffd98a", "M14 12h28l8 8v8H14zM30 28v28M10 56h8M44 56h10"],
+    weaponcare: ["#4a5a5a", "#d8f0e8", "M14 50l24-24M38 26c-3-10 6-18 14-15l-8 8 3 6 8-3c2 9-7 15-17 11"],
+    turret: ["#6a5a34", "#ffe9a8", "M20 34a12 12 0 1 0 24 0a12 12 0 1 0-24 0M40 28l16-8M32 46v6M22 56l10-10 10 10"],
+    plating: ["#4a5058", "#dfe8f0", "M12 14h40v36H12zM18 20v.1M46 20v.1M18 44v.1M46 44v.1M24 32h16"],
+    arc: ["#2a4a7a", "#c8ecff", "M36 6L18 34h12l-6 24 22-32H34z"],
+    attune: ["#2a5a8a", "#c0e8ff", "M32 8c12 16 16 22 16 30a16 16 0 0 1-32 0c0-8 4-14 16-30zM24 40a8 8 0 0 0 8 8"],
+    frostlance: ["#2a6a8a", "#e0f8ff", "M8 56L46 18M56 8l-6 18-12-12zM20 30v14h14M14 24l8 8M32 42l8 8"],
+    focus: ["#5a4a8a", "#e8e0ff", "M8 14c10-4 18-2 24 4 6-6 14-8 24-4v36c-10-4-18-2-24 4-6-6-14-8-24-4zM32 18v36"],
+    stormcall: ["#34406a", "#e0e8ff", "M16 30a10 10 0 0 1 4-19 14 14 0 0 1 26 3 9 9 0 0 1 2 17zM24 36l-6 10h8l-4 12M42 36l-6 10h8l-4 12"],
+    reach: ["#2a6a6a", "#c8fff0", "M32 24a8 8 0 1 0 .1 0M32 6v8M32 50v8M6 32h8M50 32h8M14 14l6 6M44 44l6 6M50 14l-6 6M20 44l-6 6"],
+    gravity: ["#3a205a", "#e0c0ff", "M32 32c0-6 8-6 8 1 0 9-16 9-17-2-1-13 23-14 25 2 2 18-34 19-34-2C14 16 28 8 40 12"],
+    pact: ["#4a1c3a", "#ffc0e0", "M32 10l6 14 15 1-12 10 4 15-13-8-13 8 4-15-12-10 15-1zM32 26v12"],
+    mend: ["#7a6a2a", "#fff6c8", "M26 12h12v14h14v12H38v14H26V38H12V26h14z"],
+    blessing: ["#8a7434", "#fff6d8", "M32 22v32M18 34h28M32 8a5 5 0 1 0 .1 0M12 16l6 4M52 16l-6 4"],
+    sanctuary: ["#8a6a24", "#fff0b0", "M8 46a24 10 0 1 0 48 0a24 10 0 1 0-48 0M18 40V22M46 40V22M32 34V10"],
+    devotion: ["#5a5a8a", "#e8e8ff", "M32 8l20 8c0 22-6 32-20 40C18 48 12 38 12 16zM32 20v20M23 28h18"],
+    judgment: ["#8a7a34", "#fffbe0", "M24 6v44M32 6v50M40 6v44M12 54h40"],
+    grace: ["#7a7a9a", "#ffffff", "M32 50V26M32 30C24 14 12 14 6 18c4 14 14 18 26 16M32 30c8-16 20-16 26-12-4 14-14 18-26 16"],
+    smoke: ["#3a3a54", "#dcd8f0", "M18 46a10 10 0 0 1 0-20 14 14 0 0 1 27-3 12 12 0 0 1 1 23zM22 54h20"],
+    lightfeet: ["#3a6a5a", "#d0ffe8", "M20 10v24l-6 8v8h34c2-8-4-12-14-14l-4-4V10zM44 18h10M42 26h12"],
+    venomstrike: ["#2c5a2c", "#d0ffb0", "M46 8l-4 12-20 20-6-6 20-20zM14 36l12 12M48 38c5 7 7 9 7 13a7 7 0 0 1-14 0c0-4 2-6 7-13z"],
+    nimble: ["#5a4a7a", "#ecdcff", "M22 56V34l-6-8 4-3 8 8V10h5v18h2V7h5v21h2V11h5v20h2V17h4v24c0 8-6 15-13 15z"],
+    crosscut: ["#5a1c4a", "#ffd0f0", "M10 12l42 42M52 12L10 54M46 10l8 2-2 8M18 10l-8 2 2 8"],
+    katar: ["#4a3a5a", "#f0e4ff", "M32 6l8 28H24zM22 34h20M24 34v18M40 34v18M24 44h16"],
+    venomburst: [
+        "#2a5a34",
+        "#c8ffb0",
+        "M32 22a10 10 0 1 0 .1 0M32 6v8M32 50v8M6 32h8M50 32h8M13 13l6 6M45 45l6 6M51 13l-6 6M19 45l-6 6M29 31v.1M35 31v.1",
+    ],
+    toxins: ["#3a5a24", "#e0ffb8", "M26 8h12M28 8v14L16 48c-2 5 1 8 5 8h22c4 0 7-3 5-8L36 22V8M22 40h20"],
+    volley: ["#5a5a2c", "#fff4c0", "M16 8v34M10 34l6 10 6-10M32 14v34M26 40l6 10 6-10M48 8v34M42 34l6 10 6-10"],
+    eagle: ["#5a6a3a", "#f8ffd0", "M6 32c10-16 42-16 52 0-10 16-42 16-52 0zM32 24a8 8 0 1 0 .1 0"],
+    blasttrap: ["#7a3a1c", "#ffd8a0", "M28 24a16 16 0 1 0 .1 0M36 26l6-8c4-4 8-2 10-6M52 6v4M58 10l-4 2"],
+    trapper: ["#4a4a3a", "#f0ecc8", "M10 44c4-26 40-26 44 0zM16 44l4-8 4 8 4-8 4 8 4-8 4 8 4-8 4 8M10 50h44"],
+    hawk: ["#6a5a3a", "#fff0cc", "M6 18c12 0 18 6 26 16C40 24 46 18 58 18c-4 12-12 18-20 20l4 12-10-6-10 6 4-12C18 36 10 30 6 18z"],
+    wilds: ["#2f5a3a", "#d8ffcc", "M32 56V34M32 40c-14 0-20-8-20-20 14 0 20 8 20 20zM32 34c0-14 6-22 20-22 0 14-8 22-20 22z"],
+};
+for (const id in SKILL_ART) {
+    const [bg, fg, d] = SKILL_ART[id], s = SKILLS[id];
+    ICON_BG[id] = bg;
+    ICONS[id] = (g) => {
+        const p = new Path2D(d);
+        if (s.stat) {
+            g.strokeStyle = fg;
+            g.lineWidth = 2.5;
+            g.globalAlpha = 0.8;
+            g.beginPath();
+            g.arc(32, 32, 28.5, 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+            g.translate(9, 9);
+            g.scale(0.72, 0.72);
+        }
+        else
+            glowDot(g, 32, 32, 34, fg, 0.5);
+        g.strokeStyle = fg;
+        g.fillStyle = fg;
+        g.lineWidth = 5;
+        g.globalAlpha = 0.28;
+        g.fill(p);
+        g.globalAlpha = 1;
+        g.stroke(p);
+    };
+}
 /* ---- Keeping the world going ----
    Browsers stop drawing frames for a page nobody can see. A small worker keeps ticking, and those ticks run the same fixed
    60 Hz steps without drawing. Phones freeze the whole page after a few seconds in another app; nothing can run then, so on the
@@ -23879,10 +25726,23 @@ const CSS = `
 .g-pk{grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:8px 6px}.g-pk>div{min-width:0;text-align:center}.g-pk>div>small{display:block;font-size:12px;line-height:1.15;font-weight:700;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}.g-pk .off .g-it{opacity:.38;filter:grayscale(.6)}.g-pk .go>small{color:#a8322a}
 .g-trs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.g-tr{padding:10px 12px}.g-tr h4{margin:0;font-size:16.5px;line-height:1.15}.g-tr .big{font-size:20px;margin:3px 0}
 .g-ask{position:fixed;inset:0;z-index:30;display:grid;place-items:center;padding:calc(12px + var(--st)) calc(14px + var(--sr)) calc(12px + var(--sb)) calc(14px + var(--sl));background:rgba(50,30,24,.6)}.g-ask .g-pan{width:min(400px,100%);max-height:100%;overflow-y:auto;padding:16px 18px;color:#3f2a1c;background:linear-gradient(#fffaea,#f3e0b4)!important;opacity:1}
+/* trials, skills, party */
+.g-jobc{padding:10px 13px 12px}.g-jobc h4{margin:0 0 3px;font-size:18px}.g-jobc h4 .g-ji{width:19px;height:19px}.g-req{list-style:none;margin:8px 0 10px;padding:0;display:grid;gap:8px}.g-jobs .g-req{grid-template-columns:minmax(0,1fr)}.g-jobc .g-req li{min-height:0;padding:0;border:0;background:none;text-align:left;justify-items:stretch;align-content:start;box-shadow:none;display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:1px 8px;align-items:start;font-size:15px}.g-req li>i{width:18px;height:18px;border:2px solid #b08a50;border-radius:50%;display:grid;place-items:center;font:800 12px/1 "Alegreya Sans",sans-serif;color:#fff}.g-req li.ok>i{background:#4f8a34;border-color:#4f8a34}.g-req li small{display:block;font-size:13.5px;color:var(--mut);line-height:1.2}.g-req li>b{color:#a04f14;white-space:nowrap}.g-req li.ok>b{color:#3f7a28}.g-req u{grid-column:2/4;height:5px;border-radius:3px;background:rgba(120,80,40,.2);overflow:hidden;text-decoration:none}.g-req s{display:block;height:100%;background:#d9922e;border-radius:3px}.g-req li.ok s{background:#6aa84a}
+.g-win .g-sk{align-items:flex-start!important}.g-sk>img{border-radius:8px;flex:none;box-shadow:0 2px 5px rgba(74,44,28,.35)}.g-sk>div{flex:1;min-width:0}.g-sk .g-btns{margin-top:7px;align-items:center}.g-sk.off>img{filter:grayscale(.8);opacity:.55}.g-sk h4 .g-mut{font-size:13.5px;font-weight:500}.g-bar4{display:inline-flex;gap:4px}.g-bar4 button{width:34px;height:34px;border-radius:7px;border:1px solid #b98a4a;background:#fff8e2;color:#5a3420;font:800 16px "Alegreya Sans",sans-serif}.g-bar4 button.on{background:#e6a93a;border-color:#a8701c}
+.g-pm{flex-wrap:wrap}.g-pm>div:first-child{flex:1 1 200px;min-width:0}.g-pm .g-bar{margin-top:4px;max-width:260px}.g-pm.away{opacity:.62}.g-tag{display:inline-block;font:700 12px/1.5 "Alegreya Sans",sans-serif;padding:0 7px;border-radius:9px;background:#e6b85c;color:#4a2c14;vertical-align:2px}
+.g-hud .g-party{position:fixed;left:calc(12px + var(--sl));top:calc(126px + var(--st));width:176px;display:grid;gap:3px;padding:5px 7px!important;border-radius:7px;background:rgba(66,45,32,.62)!important;border:1px solid rgba(214,168,92,.35)!important;pointer-events:auto;text-align:left}.g-party>span{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:0 4px;align-items:center;font-size:13px;line-height:1.15;color:#fff3d8;text-shadow:0 1px 2px #3a2417}.g-party em{font-style:normal;font-weight:800;color:#ffdf9a;min-width:16px}.g-party .g-ji{margin:0;width:13px;height:13px}.g-party b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}.g-party u{text-decoration:none;color:#ffd24a}.g-party i{grid-column:1/5;height:6px;border-radius:3px;background:rgba(30,16,12,.7);overflow:hidden}.g-party i s{display:block;height:100%;background:linear-gradient(#f0705a,#b8382c);transform-origin:left}.g-party small{grid-column:1/5;font-size:12px;color:#e3d1ae}.g-party .away{opacity:.6}.g-party .dead b{color:#ff9a8a}
+.g-pask{position:fixed;z-index:58;left:50%;top:calc(104px + var(--st));transform:translateX(-50%);width:min(380px,calc(100vw - 28px - var(--sl) - var(--sr)));padding:12px 16px;text-align:center;background:linear-gradient(#fffaea,#f3e0b4)!important;color:#3f2a1c;border:2px solid #d9a047!important}.g-pask p{margin:0 0 9px;font-size:16px;color:#3f2a1c}.g-pask .g-btns{justify-content:center}
+.g-news.job{border-color:#c98a1e;background:linear-gradient(90deg,#ffe08a,#fffbe6,#ffe08a);font-size:18px}.g-ban.promo h2{color:#fff0b0;text-shadow:0 2px 0 #7a4a14,0 0 26px #ffb52e,0 0 60px #ff9a1e;font-size:62px}.g-ban.promo p{font-size:20px;color:#fff6dc}
+.g-tb.g-jb{width:48px;height:48px;border-color:rgba(255,214,120,.9)!important}.g-jb.j0{left:-185px;top:-107px}.g-jb.j1{left:-157px;top:-160px}.g-jb.j2{left:-108px;top:-190px}.g-jb.j3{left:-52px;top:-212px}
+.gl:not(.touch) .g-actions{max-width:calc(100vw - 20px)}
+@media(max-width:1180px){.gl:not(.touch) .g-slot{width:44px;height:44px}.gl:not(.touch) .g-slot.sm{width:40px;height:40px}.gl:not(.touch) .g-actions{gap:8px;padding:8px 9px}.gl:not(.touch) .g-slots{gap:4px}}
+@media(max-width:760px){.g-hud .g-party{top:calc(326px + var(--st));width:128px}.g-ban.promo h2{font-size:42px}.g-ban.promo p{font-size:17px}.g-pask{top:calc(150px + var(--st))}}
+@media(max-height:520px){.touch .g-track h3{font-size:15px;line-height:1.1}.touch .g-track p{font-size:13px}.touch .g-track .g-q{padding:2px 6px 3px;margin-top:1px}.touch .g-hud .g-party{left:calc(222px + var(--sl));top:calc(133px + var(--st));width:128px}.g-jb.j0{left:-213px;top:-15px}.g-jb.j1{left:-205px;top:-66px}.g-jb.j2{left:-185px;top:-114px}.g-jb.j3{left:-150px;top:-156px}.g-pask{top:calc(10px + var(--st));padding:9px 14px}.g-ban.promo h2{font-size:38px}}
 `;
 /* ---- small shared pieces ---- */
 const PATHS = {
     gear: "M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zM19.4 13.5l1.7 1.3-1.9 3.3-2-.8a7.6 7.6 0 0 1-2.1 1.2l-.3 2.1h-3.7l-.3-2.1a7.6 7.6 0 0 1-2.1-1.2l-2 .8-1.9-3.3 1.7-1.3a7.4 7.4 0 0 1 0-2.9L4.8 9.3 6.700 6l2 .8a7.600 7.600 0 0 1 2.100-1.200l.3-2.100h3.700l.3 2.100a7.600 7.600 0 0 1 2.100 1.200l2-.8 1.900 3.300-1.700 1.300a7.400 7.400 0 0 1 0 2.900z",
+    party: "M8.500 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16.500 10a2.500 2.500 0 1 0 0-5M3 19c0-3.500 2.500-5.500 5.500-5.500S14 15.500 14 19zM16 13.500c3 0 5 2 5 5h-4",
     lock: "M6.500 11h11v9h-11zM8.500 11V8a3.500 3.500 0 0 1 7 0v3",
     farm: "M12 2.500v4.500M12 17v4.500M2.500 12h4.500M17 12h4.500M12 12m-6.500 0a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0M12 12m-1.500 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0",
     char: "M12 4a3.6 3.6 0 1 1 0 7.200A3.600 3.600 0 0 1 12 4zM4.800 20c.7-4.300 3.400-6.300 7.200-6.300s6.500 2 7.200 6.300",
@@ -24311,7 +26171,11 @@ function Tracker({ g }) {
             React.createElement("b", null,
                 have,
                 "/",
-                need))));
+                need)))), trials = (c.job || 0) < 3
+        ? openLines(c)
+            .map((l) => ({ l, k: jobCheck(c, l) }))
+            .filter((x) => !x.k.trial.ok && (x.k.trial.have > 0 || x.k.base.ok || c.level >= x.k.base.need - 3))
+        : [];
     return (React.createElement("div", { className: "g-track" },
         React.createElement("button", { className: "g-qh", onClick: () => setOpen(!open), "aria-expanded": open },
             React.createElement("span", null, "Quests"),
@@ -24330,7 +26194,8 @@ function Tracker({ g }) {
                                 : ENEMIES[s.target].plural, c.storyHave, s.need)) : (React.createElement("div", null,
                 React.createElement("h3", null, "The Reach is yours"),
                 React.createElement("p", null, "Take bounties and push rifts"))),
-            c.bounties.map((b) => row(b.id, b.title, ZONES[b.zone] ? ZONES[b.zone].name : "Lanternrest", b.have, b.need))))));
+            c.bounties.map((b) => row(b.id, b.title, ZONES[b.zone] ? ZONES[b.zone].name : "Lanternrest", b.have, b.need)),
+            trials.map(({ l, k }) => row("job" + l, `Trial: ${JOB_LINES[c.cls][l].names[k.tier]}`, k.q.title, k.trial.have, k.trial.need))))));
 }
 function RightCol({ g, touch }) {
     const mm = useRef(null), zone = useSignal(g.sig.zone), n = useRef(0);
@@ -24356,7 +26221,7 @@ function RightCol({ g, touch }) {
                 touch && (React.createElement(React.Fragment, null,
                     React.createElement("div", { className: "g-row" },
                         React.createElement(IconBtn, { n: "char", label: "Character", badge: c.attrPts + (nextJob(c) ? 1 : 0), onClick: () => g.modal("char") }),
-                        React.createElement(IconBtn, { n: "talents", label: "Talents", badge: pts, onClick: () => g.modal("talents") })),
+                        React.createElement(IconBtn, { n: "talents", label: "Talents and skills", badge: pts + c.skp, onClick: () => g.modal(pts || !c.skp ? "talents" : "skills") })),
                     React.createElement("div", { className: "g-row" },
                         React.createElement(IconBtn, { n: "farm", label: "Auto farm", onClick: () => g.modal("farm") }),
                         React.createElement(IconBtn, { n: "bag", label: "Bag", onClick: () => g.modal("bag") }),
@@ -24405,7 +26270,10 @@ function TopFrame({ g }) {
         bar))));
 }
 const slotState = (g, i) => {
-    const p = g.p, id = CLASSES[g.c.cls].abilities[i], ab = ABILITIES[id], multi = id === "step" && g.tal("doublestep"), cd = multi && p.charges > 0 ? 0 : p.cds[i], left = Math.max(cd, i === 0 ? 0 : p.gcd), max = left === cd ? p.cdm[i] : p.gcdm;
+    const p = g.p, id = slotId(g.c, i), ab = ABILITIES[id];
+    if (!ab)
+        return { frac: 0, n: "", oom: false, ch: "" };
+    const multi = id === "step" && g.tal("doublestep"), cd = multi && p.charges > 0 ? 0 : p.cds[i], left = Math.max(cd, i === 0 ? 0 : p.gcd), max = left === cd ? p.cdm[i] : p.gcdm;
     return {
         frac: left > 0 ? clamp(left / Math.max(0.01, max), 0, 1) : 0,
         n: cd > 0.95 ? Math.ceil(cd) : "",
@@ -24449,8 +26317,9 @@ function ActionBar({ g, setTip }) {
     useHud(g, () => {
         if (!g.c || !g.p)
             return;
-        for (let i = 0; i < 6; i++)
-            paintSlot(r.current[i], slotState(g, i));
+        for (let i = 0; i < 10; i++)
+            if (r.current[i])
+                paintSlot(r.current[i], slotState(g, i));
         const p = g.p;
         paintSlot(r.current.q, { frac: clamp(p.potQ / 10, 0, 1), n: p.potQ > 0.9 ? Math.ceil(p.potQ) : "", oom: false, ch: g.c.pots.hp });
         paintSlot(r.current.e, { frac: clamp(p.potE / 18, 0, 1), n: p.potE > 0.9 ? Math.ceil(p.potE) : "", oom: false, ch: g.c.pots.en });
@@ -24484,6 +26353,19 @@ function ActionBar({ g, setTip }) {
                 },
             });
         })),
+        barOf(c).some(Boolean) && (React.createElement("div", { className: "g-slots" }, barOf(c).map((a, i) => {
+            if (!a)
+                return null;
+            const b = ABILITIES[a];
+            return slot(i + 6, a, (i + 7) % 10, {
+                name: b.name,
+                text: skillText(SKILLS[a], skillRank(c, a)),
+                sub: `${b.cost ? `${b.cost} ${CLASSES[c.cls].res}, ` : ""}${b.cd} sec cooldown`,
+                on: () => {
+                    g.input.queue = { i: i + 6 };
+                },
+            });
+        }))),
         React.createElement("div", { className: "g-slots" },
             slot("q", "hp", "Q", {
                 sm: 1,
@@ -24508,7 +26390,8 @@ function ActionBar({ g, setTip }) {
         React.createElement("div", { className: "g-slots" },
             React.createElement(IconBtn, { n: "farm", k: "G", label: "Auto farm", onClick: () => g.modal("farm") }),
             React.createElement(IconBtn, { n: "char", k: "C", label: "Character", badge: c.attrPts + (nextJob(c) ? 1 : 0), onClick: () => g.modal("char") }),
-            React.createElement(IconBtn, { n: "talents", k: "K", label: "Talents", badge: c.talentPts, onClick: () => g.modal("talents") }),
+            React.createElement(IconBtn, { n: "talents", k: "K", label: "Talents", badge: c.talentPts + c.skp, onClick: () => g.modal(c.talentPts || !c.skp ? "talents" : "skills") }),
+            React.createElement(IconBtn, { n: "party", k: "P", label: "Party", onClick: () => g.modal("party") }),
             React.createElement(IconBtn, { n: "bag", k: "I", label: "Bag", onClick: () => g.modal("bag") }),
             React.createElement(IconBtn, { n: "map", k: "M", label: "Map", onClick: () => g.modal("map") }))));
 }
@@ -24519,8 +26402,9 @@ function TouchPad({ g }) {
     useHud(g, () => {
         if (!g.c || !g.p)
             return;
-        for (let i = 0; i < 6; i++)
-            paintSlot(r.current[i], slotState(g, i));
+        for (let i = 0; i < 10; i++)
+            if (r.current[i])
+                paintSlot(r.current[i], slotState(g, i));
         const p = g.p;
         paintSlot(r.current.q, { frac: clamp(p.potQ / 10, 0, 1), n: p.potQ > 0.9 ? Math.ceil(p.potQ) : "", oom: false, ch: g.c.pots.hp });
         paintSlot(r.current.e, { frac: clamp(p.potE / 18, 0, 1), n: p.potE > 0.9 ? Math.ceil(p.potE) : "", oom: false, ch: g.c.pots.en });
@@ -24549,6 +26433,7 @@ function TouchPad({ g }) {
             sk(3, 71, 97, 58),
             sk(4, 162, 158, 54),
             sk(5, 138, 158, 58),
+            barOf(c).map((id, i) => id && (React.createElement("button", { key: "j" + i, ref: bindSlot(r, i + 6), className: "g-tb g-jb j" + i, "aria-label": ABILITIES[id].name, onPointerDown: (e) => I.press(i + 6, e), onPointerUp: (e) => I.lift(i + 6, e), onPointerCancel: (e) => I.lift(i + 6, e), onLostPointerCapture: (e) => I.lift(i + 6, e), onContextMenu: (e) => e.preventDefault() }, inner(id)))),
             tp("q", "hp", "potQ", 114, 158, 48, "Health potion"),
             tp("e", "en", "potE", 93, 160, 48, "Elixir"),
             React.createElement("button", { className: "g-tb g-auto" + (c.auto ? " on" : ""), role: "switch", "aria-checked": !!c.auto, "aria-label": "Auto-attack", style: { ...pos(184, 146), width: 46, height: 46 }, onPointerDown: (e) => {
@@ -24659,6 +26544,7 @@ function Hud({ g, setTip }) {
                 React.createElement("i", { style: { width: Math.round(load * 100) + "%" } }))));
     return (React.createElement("div", { className: "g-hud" },
         React.createElement(UnitFrame, { g: g }),
+        React.createElement(PartyHud, { g: g }),
         React.createElement(RightCol, { g: g, touch: touch }),
         React.createElement(TopFrame, { g: g }),
         ban && (React.createElement("div", { key: ban.id, className: "g-ban " + ban.kind },
@@ -24769,10 +26655,14 @@ function CardNews({ g }) {
     const q = useSignal(g.sig.news), scr = useSignal(g.sig.screen);
     if (!q || scr !== "game")
         return null;
-    return (React.createElement("div", { className: "g-news" + (q.gm ? " gm" : cardMvp(q.card) ? " mvp" : ""), key: q.n, role: "status" }, q.gm ? (React.createElement(React.Fragment, null,
+    return (React.createElement("div", { className: "g-news" + (q.gm ? " gm" : q.job ? " job" : cardMvp(q.card) ? " mvp" : ""), key: q.n, role: "status" }, q.gm ? (React.createElement(React.Fragment, null,
         React.createElement("b", null, "GM"),
         " ",
-        q.gm)) : (React.createElement(React.Fragment, null,
+        q.gm)) : q.job ? (React.createElement(React.Fragment, null,
+        React.createElement("b", null, q.who),
+        " has advanced to ",
+        React.createElement("b", null, q.job),
+        "!")) : (React.createElement(React.Fragment, null,
         React.createElement("b", null, q.who),
         " found a ",
         React.createElement("b", null, cardName(q.card)),
@@ -25205,21 +27095,30 @@ function SalvageModal({ g }) {
 /* ============================ 12b. GM TOOLS ================================
    Hidden unless DEFAULT_GM_KEY is set and the page is opened with #gm at the end of its address.
    Once unlocked, everything here acts on the real hero and the live shard, and it is saved.
-   The key is "rounds.salt.hash.x.y", made by gm-key.js: a salted PBKDF2 hash and a public key, never the passphrase. */
-const DEFAULT_GM_KEY = "600000.Mvj1eqeF7w9suqNLxhL7Hw==.PQAbR+45ho2mxxmlqsxAFgX+dEF/faieK0ifjg3QRDg=.pyROmQIXZs8qHhx2gnOHnDX3ryoWQG1WIZgNANXQQHM.OYb7EU_lLhOJrhW1cQ-Xh2pBtUgKPCyFPvwoX8e86Iw";
+   The key is "rounds.salt.hash.x.y", made by gm-key.js: a salted PBKDF2 hash and a public key, never the passphrase.
+   More passphrases follow as "rounds.salt.hash.lock": the same signing key, locked with that passphrase. */
+const DEFAULT_GM_KEY = "600000.Mvj1eqeF7w9suqNLxhL7Hw==.PQAbR+45ho2mxxmlqsxAFgX+dEF/faieK0ifjg3QRDg=.pyROmQIXZs8qHhx2gnOHnDX3ryoWQG1WIZgNANXQQHM.OYb7EU_lLhOJrhW1cQ-Xh2pBtUgKPCyFPvwoX8e86Iw.600000.ll3lZMzifkPPJHK8y617Rw==.9i97ooPRqRvjFPQP5gwSUGZcfGUks0qdOB76X46NuWY=.Tht3MIb/aTcLICXBPjh5wQ+2CYFYDP5DbX2UWb82Ank=";
 const gmWanted = () => !!DEFAULT_GM_KEY && typeof window !== "undefined" && window.location.hash === "#gm";
 /* Resolves to the signing key if the passphrase is right, otherwise to null. */
 async function gmCheck(pass) {
-    const S = window.crypto && window.crypto.subtle, [n, salt, want, x, y] = DEFAULT_GM_KEY.split(".");
+    const S = window.crypto && window.crypto.subtle, [n0, s0, h0, x, y, ...more] = DEFAULT_GM_KEY.split("."), ways = [[n0, s0, h0, ""]];
+    for (let i = 0; i + 3 < more.length; i += 4)
+        ways.push(more.slice(i, i + 4));
     if (!S)
         throw new Error("This page needs https to check the passphrase.");
-    const key = await S.importKey("raw", new TextEncoder().encode(pass.trim()), "PBKDF2", false, ["deriveBits"]), all = new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64(salt), iterations: +n }, key, 512)), got = all.slice(0, 32), ref = unb64(want);
-    let bad = got.length ^ ref.length;
-    for (let i = 0; i < ref.length; i++)
-        bad |= got[i] ^ ref[i];
-    if (bad)
+    const key = await S.importKey("raw", new TextEncoder().encode(pass.trim()), "PBKDF2", false, ["deriveBits"]);
+    let own = null;
+    for (const [n, salt, want, lock] of ways) {
+        const all = new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64(salt), iterations: +n }, key, 512)), got = all.slice(0, 32), ref = unb64(want), L = lock ? unb64(lock) : null;
+        let bad = got.length ^ ref.length;
+        for (let i = 0; i < ref.length; i++)
+            bad |= got[i] ^ ref[i];
+        if (!bad && !own)
+            own = all.slice(32).map((b, i) => (L ? b ^ L[i] : b));
+    }
+    if (!own)
         return null;
-    return S.importKey("jwk", { kty: "EC", crv: "P-256", x, y, d: b64(all.slice(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }, GM_ALG, false, ["sign"]);
+    return S.importKey("jwk", { kty: "EC", crv: "P-256", x, y, d: b64(own).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }, GM_ALG, false, ["sign"]);
 }
 /* A button that asks once more before it does something you can't take back. */
 function Sure({ children, ask, on, need = true, cls = "", disabled }) {
@@ -25250,7 +27149,7 @@ function GmHero({ g }) {
     useEffect(() => {
         setLv(c.level);
         setJl(jobLevel(c));
-    }, [c.level, c.job]);
+    }, [c.level, c.job, c.jlv]);
     useEffect(() => {
         setZ(c.gold);
     }, [c.gold]);
@@ -25261,9 +27160,14 @@ function GmHero({ g }) {
             React.createElement("div", { className: "g-gmr" },
                 React.createElement(Num, { id: "gm-lv", label: "Base Lv", v: lv, set: setLv, min: 1, max: MAX_LEVEL }),
                 React.createElement(Sure, { need: low, ask: "Lower it?", on: () => g.gmDo("level", lv) }, "Set"),
-                React.createElement(Num, { id: "gm-jl", label: "Job Lv", v: jl, set: setJl, min: 1, max: MAX_LEVEL }),
+                React.createElement(Num, { id: "gm-jl", label: "Job Lv", v: jl, set: setJl, min: 1, max: JOB_CAP[c.job || 0] }),
                 React.createElement(Sure, { need: jlow, ask: "Lower it?", on: () => g.gmDo("jobLv", jl) }, "Set")),
-            React.createElement("p", { className: "g-mut" }, "Job Lv follows Base Lv, so setting one moves the other. Lowering a level can reset talents and attributes."),
+            React.createElement("p", { className: "g-mut" },
+                "Base Lv goes up to ",
+                MAX_LEVEL,
+                ", Job Lv to ",
+                JOB_CAP[c.job || 0],
+                " in this job. Lowering a level can reset talents and attributes."),
             React.createElement("div", null,
                 React.createElement("div", { className: "l" }, "Job"),
                 React.createElement(Seg, { label: "Job", v: c.job || 0, set: (v) => g.gmDo("job", v), opts: JOB_TIER.map((t, i) => [i, t, i ? jobName(c, i) : undefined]) })),
@@ -25461,6 +27365,290 @@ function GmTab({ g }) {
             React.createElement(GmItems, { g: g }),
             React.createElement(GmWorld, { g: g })))));
 }
+/* ---- skills, trials and party windows ---- */
+const Req = ({ ok, t, have, need, sub }) => (React.createElement("li", { className: ok ? "ok" : "" },
+    React.createElement("i", { "aria-hidden": "true" }, ok ? "✓" : ""),
+    React.createElement("span", null,
+        t,
+        sub && React.createElement("small", null, sub)),
+    React.createElement("b", null,
+        Math.min(have, need),
+        " / ",
+        need),
+    React.createElement("u", null,
+        React.createElement("s", { style: { width: `${clamp(have / need, 0, 1) * 100}%` } }))));
+/* One line's next job: what it gives, the three things it asks for, and the button. */
+function JobCard({ g, line }) {
+    const c = g.c, k = jobCheck(c, line);
+    if (!k)
+        return null;
+    const L = JOB_LINES[c.cls][line], name = L.names[k.tier], q = k.q, news = skillsAt(c.cls, line, k.tier), key = "job" + line;
+    return (React.createElement("div", { className: "g-pan g-jobc", id: "job-" + line },
+        React.createElement("h4", null,
+            React.createElement(JobIcon, { n: L.icon }),
+            name),
+        React.createElement("p", { className: "g-mut" },
+            jobPerks(c.cls, k.tier).join(", "),
+            ". New skills: ",
+            news.map((s) => s.name).join(" and "),
+            "."),
+        React.createElement("ul", { className: "g-req", "aria-label": `What ${name} needs` },
+            React.createElement(Req, { ok: k.base.ok, t: "Base Lv", have: k.base.have, need: k.base.need }),
+            React.createElement(Req, { ok: k.jl.ok, t: "Job Lv", have: k.jl.have, need: k.jl.need }),
+            React.createElement(Req, { ok: k.trial.ok, t: `Trial: ${q.title}`, sub: q.text, have: k.trial.have, need: k.trial.need })),
+        React.createElement("div", { className: "g-btns" },
+            React.createElement("button", { className: "g-btn" + (k.ok ? " pri" : ""), disabled: !k.ok, onClick: () => g.changeJob(line) }, k.ok ? `Become ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}` : "Not ready yet"),
+            !k.trial.ok && (React.createElement("button", { className: "g-btn sm", onClick: () => {
+                    g.modal(null);
+                    g.goQuest(key);
+                } }, "Walk to the trial")))));
+}
+function JobPanel({ g }) {
+    const c = g.c, j = c.job || 0, two = JOB_LINES[c.cls], fresh = !j, open = j > 0 && c.line !== 0 && c.line !== 1;
+    return (React.createElement("div", { className: "g-jobs" },
+        React.createElement("h3", { className: "g-h" }, "Job"),
+        React.createElement("ol", null, JOB_TIER.map((t, i) => (React.createElement("li", { key: i, className: i === j ? "on" : i < j ? "done" : "", "aria-current": i === j ? "step" : undefined },
+            React.createElement(JobIcon, { n: i ? (fresh ? "novice" : jobLine(c).icon) : "novice" }),
+            React.createElement("small", null, t),
+            i > 0 && React.createElement("b", null, fresh ? two.map((l) => l.names[i]).join(" / ") : jobName(c, i)),
+            React.createElement("small", null,
+                "Base Lv ",
+                JOB_LEVEL[i]))))),
+        open && (React.createElement("div", { className: "g-note" },
+            React.createElement("p", null, "Your hero started before job lines existed. Pick one, once. Each line has its own skills."),
+            React.createElement("div", { className: "g-btns", style: { marginTop: 7 } }, two.map((l, k) => (React.createElement("button", { key: k, className: "g-btn sm", onClick: () => g.pickLine(k) },
+                React.createElement(JobIcon, { n: l.icon }),
+                l.names.slice(1).join(", "))))))),
+        j > 0 && (React.createElement("p", null,
+            React.createElement("b", null, "Now:"),
+            " ",
+            [jobPerks(c.cls, j)[0], ...JOBS[c.cls].slice(1, j + 1).flatMap((t, i) => jobPerks(c.cls, i + 1).slice(1))].join(", "),
+            ".")),
+        j < 3 ? (!open && (React.createElement(React.Fragment, null,
+            fresh && React.createElement("p", { className: "g-mut" }, "Two paths are open. Both trials count at the same time, so you can decide later."),
+            openLines(c).map((l) => (React.createElement(JobCard, { key: l, g: g, line: l })))))) : (React.createElement("p", { className: "g-mut" }, "You have reached the highest job.")),
+        React.createElement("div", { className: "g-btns" },
+            React.createElement("button", { className: "g-btn", onClick: () => g.modal("skills") },
+                "Skills",
+                c.skp > 0 ? ` (${c.skp} points)` : ""))));
+}
+const TalTabs = ({ g, on }) => (React.createElement("div", { className: "g-tabs", role: "tablist" }, [
+    ["talents", "Talents", g.c.talentPts],
+    ["skills", "Skills", g.c.skp],
+].map(([k, t, n]) => (React.createElement("button", { key: k, role: "tab", "aria-selected": on === k, className: on === k ? "on" : "", onClick: () => {
+        if (on !== k)
+            g.modal(k);
+    } },
+    t,
+    n > 0 ? ` (${n})` : "")))));
+function SkillRow({ g, s, own, need }) {
+    const c = g.c, r = skillRank(c, s.id), B = barOf(c), at = B.indexOf(s.id), res = CLASSES[c.cls].res;
+    return (React.createElement("div", { className: "g-li g-sk" + (own ? "" : " off"), id: "sk-" + s.id },
+        React.createElement("img", { src: iconUrl(s.id), alt: "", width: "46", height: "46" }),
+        React.createElement("div", null,
+            React.createElement("h4", null,
+                s.name,
+                " ",
+                React.createElement("span", { className: "g-mut" },
+                    s.stat ? "Passive" : "Active",
+                    own ? `, rank ${r} of ${SKILL_MAX}` : "")),
+            React.createElement("p", null, skillText(s, own ? r : 1)),
+            !s.stat && (React.createElement("p", { className: "g-mut" },
+                s.cost ? `${s.cost} ${res}, ` : "Free, ",
+                s.cd,
+                " sec cooldown")),
+            own && r < SKILL_MAX && React.createElement("p", { className: "g-mut" },
+                "Next rank: ",
+                skillText(s, r + 1)),
+            !own && React.createElement("p", { className: "g-dn" }, need),
+            own && (React.createElement("div", { className: "g-btns" },
+                React.createElement("button", { className: "g-btn sm pri", disabled: c.skp < 1 || r >= SKILL_MAX, onClick: () => g.raiseSkill(s.id) }, r >= SKILL_MAX ? "Mastered" : "Raise (1 point)"),
+                !s.stat && (React.createElement("span", { className: "g-bar4", role: "group", "aria-label": `Hotbar place for ${s.name}` }, ["7", "8", "9", "0"].map((t, i) => (React.createElement("button", { key: t, "aria-pressed": at === i, className: at === i ? "on" : "", "aria-label": `Place ${t}`, onClick: () => g.setBar(s.id, i) }, t))))))))));
+}
+function SkillsModal({ g }) {
+    const c = g.c, j = c.job || 0, lines = openLines(c), tiers = [0, 1, 2, 3];
+    return (React.createElement(Win, { g: g, title: "Skills", w: 760, tabs: React.createElement(TalTabs, { g: g, on: "skills" }), extra: React.createElement("b", { className: c.skp ? "g-up" : "g-mut" },
+            c.skp,
+            " point",
+            c.skp === 1 ? "" : "s") },
+        React.createElement("p", { className: "g-mut" },
+            "Every job adds skills. Each Job Lv gives one point to raise them. Active skills sit on the hotbar at 7, 8, 9 and 0",
+            g.touch ? ", the smaller outer buttons" : "",
+            "."),
+        tiers.map((t) => (t ? (t <= j && c.line !== 1 ? [0] : t <= j ? [1] : lines) : [0]).map((l) => {
+            const name = t ? JOB_LINES[c.cls][l].names[t] : "Novice", own = t <= j;
+            return (React.createElement("section", { key: t + "." + l },
+                React.createElement("h3", { className: "g-h", style: { marginTop: 14 } }, name),
+                React.createElement("div", { className: "g-list" }, skillsAt(c.cls, l, t).map((s) => (React.createElement(SkillRow, { key: s.id, g: g, s: s, own: own, need: `Unlocks when you become ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}` }))))));
+        })),
+        React.createElement("div", { className: "g-btns", style: { marginTop: 14 } },
+            React.createElement("button", { className: "g-btn sm", onClick: () => g.respec() },
+                "Reset talents, skills and attributes",
+                g.respecCost() ? ` (${fmt(g.respecCost())}z)` : ""))));
+}
+/* ---- party ---- */
+const PartyTabs = ({ g, on }) => (React.createElement("div", { className: "g-tabs", role: "tablist" }, [
+    ["party", "Party"],
+    ["players", "Players online"],
+].map(([k, t]) => (React.createElement("button", { key: k, role: "tab", "aria-selected": on === k, className: on === k ? "on" : "", onClick: () => {
+        if (on !== k)
+            g.modal(k);
+    } }, t)))));
+function PartyModal({ g }) {
+    const s = useSignal(g.net.sig), [, tick] = useState(0), [q, setQ] = useState(""), [ask, setAsk] = useState(""), c = g.c, P = c.party, lead = g.leads(), me = g.myHero();
+    useEffect(() => {
+        const i = setInterval(() => tick((n) => n + 1), 1000);
+        return () => clearInterval(i);
+    }, []);
+    useEffect(() => {
+        if (!ask)
+            return undefined;
+        const t = setTimeout(() => setAsk(""), 5000);
+        return () => clearTimeout(t);
+    }, [ask]);
+    const near = [...g.net.peers.values()].filter((m) => m.name && !(P && P.L.some((x) => x.h === m.hero))), sure = (k, f) => () => {
+        if (ask !== k) {
+            setAsk(k);
+            return;
+        }
+        setAsk("");
+        f();
+    }, send = () => {
+        if (q.trim() && g.partyInvite(q))
+            setQ("");
+    }, may = !P || lead;
+    return (React.createElement(Win, { g: g, title: "Party", w: 600, tabs: React.createElement(PartyTabs, { g: g, on: "party" }), extra: P && (React.createElement("b", { className: "g-mut" },
+            P.L.length,
+            "/",
+            PARTY_MAX)) },
+        React.createElement("div", { className: "g-set" },
+            s.mode !== "live" && (React.createElement("p", { className: "g-note" },
+                s.mode === "connecting" ? "Connecting to the shard..." : "You are offline.",
+                " Your party is kept on this device and catches up when you are back online.")),
+            !P ? (React.createElement("div", { className: "g-note" },
+                React.createElement("p", null, "You are not in a party. Create one, or invite someone and it starts by itself."),
+                React.createElement("div", { className: "g-btns", style: { marginTop: 8 } },
+                    React.createElement("button", { id: "party-new", className: "g-btn pri", onClick: () => g.partyCreate() }, "Create a party")))) : (React.createElement(React.Fragment, null,
+                React.createElement("div", { className: "g-list", id: "party-list" }, P.L.map((x) => {
+                    const st = g.partyState(x), mine = x.h === me;
+                    return (React.createElement("div", { className: "g-li g-pm" + (st.on ? "" : " away"), key: x.h },
+                        React.createElement("div", null,
+                            React.createElement("h4", null,
+                                x.name,
+                                mine ? " (you)" : "",
+                                " ",
+                                x.h === P.lead && React.createElement("span", { className: "g-tag" }, "Leader")),
+                            React.createElement("p", { className: "g-mut" },
+                                React.createElement(JobIcon, { n: x.job ? JOB_LINES[x.cls][x.line].icon : "novice" }),
+                                "Lv ",
+                                x.level,
+                                " ",
+                                JOB_LINES[x.cls][x.line].names[x.job],
+                                st.text ? `. ${st.text}` : "",
+                                st.dead ? ". Fallen" : ""),
+                            st.on && (React.createElement("div", { className: "g-bar" },
+                                React.createElement("i", { style: { transform: `scaleX(${st.f})` } }),
+                                React.createElement("b", null,
+                                    Math.round(st.f * 100),
+                                    "%")))),
+                        !mine && (React.createElement("div", { className: "g-btns" },
+                            st.on && (React.createElement("button", { className: "g-btn sm", disabled: !st.m.pos || st.m.away || st.m.zone === "rift", onClick: () => g.joinMate(st.m.id) }, "Teleport")),
+                            lead && (React.createElement("button", { className: "g-btn sm", onClick: sure("l" + x.h, () => g.partyLead(x.h)) }, ask === "l" + x.h ? "Hand over?" : "Make leader")),
+                            lead && (React.createElement("button", { className: "g-btn sm" + (ask === "k" + x.h ? " bad" : ""), onClick: sure("k" + x.h, () => g.partyKick(x.h)) }, ask === "k" + x.h ? `Remove ${x.name}?` : "Kick"))))));
+                })),
+                React.createElement("div", { className: "g-btns" },
+                    React.createElement("button", { id: "party-leave", className: "g-btn" + (ask === "leave" ? " bad" : ""), onClick: sure("leave", () => g.partyLeave()) }, ask === "leave" ? "Leave the party?" : "Leave party"),
+                    lead && P.L.length > 1 && (React.createElement("button", { className: "g-btn" + (ask === "end" ? " bad" : ""), onClick: sure("end", () => g.partyDisband()) }, ask === "end" ? "End it for everyone?" : "Disband"))),
+                lead && P.L.length > 1 && React.createElement("p", { className: "g-mut" }, "If you leave, the next member who is here becomes leader."))),
+            may && (!P || P.L.length < PARTY_MAX) && (React.createElement("div", null,
+                React.createElement("h3", { className: "g-h" }, "Invite"),
+                React.createElement("div", { className: "g-row", style: { gap: 8 } },
+                    React.createElement("input", { id: "party-who", className: "g-in", style: { flex: 1, minWidth: 0 }, value: q, maxLength: 24, placeholder: "Player name or ID", "aria-label": "Player name or ID", autoComplete: "off", autoCapitalize: "off", onChange: (e) => setQ(e.target.value), onKeyDown: (e) => {
+                            if (e.key === "Enter")
+                                send();
+                        } }),
+                    React.createElement("button", { className: "g-btn pri", disabled: !q.trim(), onClick: send }, "Invite")),
+                React.createElement("div", { className: "g-list", id: "party-near", style: { marginTop: 9 } }, near.map((m) => (React.createElement("div", { className: "g-li", key: m.id },
+                    React.createElement("span", { className: "g-dotm" }),
+                    React.createElement("div", null,
+                        React.createElement("h4", null,
+                            m.name,
+                            " ",
+                            React.createElement("span", { className: "g-mut" },
+                                "#",
+                                playerId(m.hero))),
+                        React.createElement("p", { className: "g-mut" },
+                            "Base Lv ",
+                            m.level,
+                            " ",
+                            CLASSES[m.cls].name)),
+                    React.createElement("button", { className: "g-btn sm", onClick: () => g.partyInvite(m) }, "Invite"))))),
+                !near.length && (React.createElement("p", { className: "g-mut", style: { marginTop: 6 } }, "Nobody else in this shard to invite right now.")))),
+            React.createElement("p", { className: "g-mut" },
+                "Your ID is #",
+                playerId(me),
+                ". Friends can type it to invite you."),
+            React.createElement(Toggle, { id: "party-inv", on: c.pref.invites, set: (v) => {
+                    c.pref = { ...c.pref, invites: v };
+                    g.changed();
+                    g.persist(true);
+                }, label: "Accept party invites", sub: "Off means every invite is declined for you" }),
+            React.createElement(Toggle, { id: "party-hud", on: c.pref.hud, set: (v) => {
+                    c.pref = { ...c.pref, hud: v };
+                    g.changed();
+                    g.persist(true);
+                }, label: "Show party on screen", sub: "Names, levels and health" }))));
+}
+/* Small health bars on the play screen. */
+function PartyHud({ g }) {
+    useSignal(g.sig.ver);
+    useSignal(g.net.sig);
+    const [, tick] = useState(0), r = useRef({});
+    useEffect(() => {
+        const i = setInterval(() => tick((n) => n + 1), 1000);
+        return () => clearInterval(i);
+    }, []);
+    const P = g.c && g.c.party, L = P && g.c.pref.hud ? P.L.filter((x) => x.h !== g.myHero()) : [];
+    useHud(g, () => {
+        for (const x of L) {
+            const e = r.current[x.h];
+            if (e)
+                e.style.transform = `scaleX(${g.partyState(x).f})`;
+        }
+    });
+    if (!L.length)
+        return null;
+    return (React.createElement("button", { className: "g-party", onClick: () => g.modal("party"), "aria-label": "Open the party window" }, L.map((x) => {
+        const st = g.partyState(x);
+        return (React.createElement("span", { key: x.h, className: (st.on ? "" : "away") + (st.dead ? " dead" : "") },
+            React.createElement("em", null, x.level),
+            React.createElement(JobIcon, { n: x.job ? JOB_LINES[x.cls][x.line].icon : "novice" }),
+            React.createElement("b", null, x.name),
+            x.h === P.lead && React.createElement("u", { "aria-label": "Leader" }, "\u2605"),
+            st.on ? (React.createElement("i", null,
+                React.createElement("s", { ref: (e) => {
+                        r.current[x.h] = e;
+                    } }))) : (React.createElement("small", null, st.text))));
+    })));
+}
+function PartyAsk({ g }) {
+    const q = useSignal(g.sig.pinv), scr = useSignal(g.sig.screen);
+    if (!q || scr !== "game")
+        return null;
+    return (React.createElement("div", { className: "g-pask g-pan", role: "alertdialog", "aria-label": "Party invite" },
+        React.createElement("p", null,
+            React.createElement("b", null, q.name),
+            ", Lv ",
+            q.level,
+            " ",
+            CLASSES[q.cls].name,
+            ", invites you to a party",
+            q.c > 1 ? ` of ${q.c}` : "",
+            "."),
+        React.createElement("div", { className: "g-btns" },
+            React.createElement("button", { id: "pask-yes", className: "g-btn pri", onClick: () => g.partyAnswer(true) }, "Accept"),
+            React.createElement("button", { id: "pask-no", className: "g-btn", onClick: () => g.partyAnswer(false) }, "Decline"))));
+}
 /* ---- items ---- */
 function ItemBtn({ it, on, onClick, setTip, c, empty, arrow, off }) {
     if (!it)
@@ -25571,42 +27759,6 @@ const betterThanWorn = (c, it) => {
     return d.dps + d.ehp * 0.55 > 0.05;
 };
 /* ---- character ---- */
-function JobPanel({ g }) {
-    const c = g.c, j = c.job || 0, n = nextJob(c), up = j < 3 ? j + 1 : 0, two = JOB_LINES[c.cls], fresh = !j, open = j > 0 && c.line !== 0 && c.line !== 1;
-    return (React.createElement("div", { className: "g-jobs" },
-        React.createElement("h3", { className: "g-h" }, "Job"),
-        React.createElement("ol", null, JOB_TIER.map((t, i) => (React.createElement("li", { key: i, className: i === j ? "on" : i < j ? "done" : "", "aria-current": i === j ? "step" : undefined },
-            React.createElement(JobIcon, { n: i ? (fresh ? "novice" : jobLine(c).icon) : "novice" }),
-            React.createElement("small", null, t),
-            i > 0 && React.createElement("b", null, fresh ? two.map((l) => l.names[i]).join(" / ") : jobName(c, i)),
-            React.createElement("small", null,
-                "Base Lv ",
-                JOB_LEVEL[i]))))),
-        open && (React.createElement("div", { className: "g-note" },
-            React.createElement("p", null, "Your hero started before job lines existed. Pick one, once. Both have the same bonuses."),
-            React.createElement("div", { className: "g-btns", style: { marginTop: 7 } }, two.map((l, k) => (React.createElement("button", { key: k, className: "g-btn sm", onClick: () => g.pickLine(k) },
-                React.createElement(JobIcon, { n: l.icon }),
-                l.names.slice(1).join(", "))))))),
-        j > 0 && (React.createElement("p", null,
-            React.createElement("b", null, "Now:"),
-            " ",
-            [jobPerks(c.cls, j)[0], ...JOBS[c.cls].slice(1, j + 1).flatMap((t, i) => jobPerks(c.cls, i + 1).slice(1))].join(", "),
-            ".")),
-        up > 0 ? (React.createElement(React.Fragment, null,
-            React.createElement("p", { className: "g-mut" },
-                React.createElement("b", null,
-                    fresh ? "1st Job" : jobName(c, up),
-                    ":"),
-                " ",
-                jobPerks(c.cls, up).join(", "),
-                "."),
-            n === 1 ? (React.createElement("div", { className: "g-btns" }, two.map((l, k) => (React.createElement("button", { key: k, className: "g-btn pri", style: { flex: 1 }, onClick: () => g.changeJob(k) },
-                React.createElement(JobIcon, { n: l.icon }),
-                "Become ",
-                /^[AEIOU]/.test(l.names[1]) ? "an" : "a",
-                " ",
-                l.names[1]))))) : (React.createElement("button", { className: "g-btn" + (n ? " pri" : ""), disabled: !n, onClick: () => g.changeJob() }, n ? `Change job to ${jobName(c, n)}` : `Next job at Base Lv ${JOB_LEVEL[up]}`)))) : (React.createElement("p", { className: "g-mut" }, "You have reached the highest job."))));
-}
 function CharModal({ g, setTip }) {
     const c = g.c, s = computeStats(c), [sel, setSel] = useState(null), it = sel && c.gear[sel], C = CLASSES[c.cls], wp = c.gear.weapon, info = {
         str: C.main === "str" ? "Main attribute: damage. Also armor." : "Armor",
@@ -25693,7 +27845,7 @@ function CharModal({ g, setTip }) {
 /* ---- talents ---- */
 function TalentModal({ g }) {
     const c = g.c, [sel, setSel] = useState([0, 0]), T0 = TALENTS[c.cls], [bi, ti] = sel, n = T0[bi].nodes[ti], r = c.tal[n.id] || 0, can = canTalent(c, bi, ti), sp = talentSpent(c, T0[bi]), cost = g.respecCost();
-    return (React.createElement(Win, { g: g, title: "Talents", w: 860, extra: React.createElement("b", { className: c.talentPts ? "g-up" : "g-mut" },
+    return (React.createElement(Win, { g: g, title: "Talents", w: 860, tabs: React.createElement(TalTabs, { g: g, on: "talents" }), extra: React.createElement("b", { className: c.talentPts ? "g-up" : "g-mut" },
             c.talentPts,
             " point",
             c.talentPts === 1 ? "" : "s") },
@@ -25938,7 +28090,7 @@ function PlayersModal({ g }) {
         connecting: "Connecting to the shard...",
         live: L.length ? "" : "Nobody else is here yet. The other heroes in town are simulated, and step aside when a real player joins.",
     }[s.mode];
-    return (React.createElement(Win, { g: g, title: "Players online", w: 560, extra: s.mode === "live" && (React.createElement("b", { className: "g-up" },
+    return (React.createElement(Win, { g: g, title: "Players online", w: 560, tabs: c ? React.createElement(PartyTabs, { g: g, on: "players" }) : undefined, extra: s.mode === "live" && (React.createElement("b", { className: "g-up" },
             s.n,
             "/",
             SHARD_CAP)) },
@@ -26657,6 +28809,8 @@ const MODALS = {
     mvp: MvpModal,
     farm: FarmModal,
     salvage: SalvageModal,
+    skills: SkillsModal,
+    party: PartyModal,
 };
 function Modals({ g, setTip }) {
     const m = useSignal(g.sig.modal), ver = useSignal(g.sig.ver);
@@ -26749,6 +28903,7 @@ function Gloamreach() {
         screen === "title" ? React.createElement(Title, { g: g }) : React.createElement(Hud, { g: g, setTip: setTip }),
         React.createElement(Modals, { g: g, setTip: setTip }),
         React.createElement(InvitePrompt, { g: g }),
+        React.createElement(PartyAsk, { g: g }),
         React.createElement(Toasts, { g: g }),
         React.createElement(Tip, { tip: tip, g: g }),
         React.createElement(CardNews, { g: g }),
