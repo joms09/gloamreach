@@ -2113,7 +2113,7 @@ function newCharacter(cls, name) {
     jq: {},
     adv: {},
     party: null,
-    pref: { invites: true, hud: true, autoRef: false },
+    pref: { invites: true, hud: true, autoRef: false, autoCard: false },
     xp: 0,
     asc: 0,
     gold: 50,
@@ -2208,7 +2208,12 @@ function repairCharacter(c) {
   out.adv = {};
   for (const k of [1, 2, 3]) if (+obj(c.adv)[k] > 0) out.adv[k] = +c.adv[k];
   out.party = fixParty(c.party);
-  out.pref = { invites: obj(c.pref).invites !== false, hud: obj(c.pref).hud !== false, autoRef: obj(c.pref).autoRef === true };
+  out.pref = {
+    invites: obj(c.pref).invites !== false,
+    hud: obj(c.pref).hud !== false,
+    autoRef: obj(c.pref).autoRef === true,
+    autoCard: obj(c.pref).autoCard === true,
+  };
   return out;
 }
 const BAG_SIZE = 40;
@@ -16263,6 +16268,7 @@ Object.assign(Game.prototype, {
     this.persist(it.rar >= 2);
     this.partyFound(it);
     this.autoRefine(it.id, true);
+    this.autoCards(it.id, true);
   },
 
   /* ===== world upkeep ===== */
@@ -17060,6 +17066,7 @@ Object.assign(Game.prototype, {
     c.gear = { ...c.gear, [it.slot]: it };
     this.act("equip", it.rar >= 2);
     this.autoRefine(it.id);
+    this.autoCards(it.id, false, old && old.id);
   },
   unequip(slot) {
     const c = this.c,
@@ -17253,6 +17260,7 @@ Object.assign(Game.prototype, {
     this.toast(it.name, "loot", it);
     this.act("gold", it.rar >= 2);
     this.autoRefine(it.id, true);
+    this.autoCards(it.id, true);
   },
   potPrice(k) {
     return Math.round((k === "hp" ? 18 : 26) * (1 + this.c.level * 0.16));
@@ -19988,6 +19996,9 @@ Object.assign(Game.prototype, {
 const gearTag = (it) => Object.keys(CARD_TAGS).find((k) => CARD_TAGS[k].slots.includes(it.slot));
 /* Grows with the level moved, and with how good the item receiving it is. */
 const transferFee = (src, dst) => Math.round(40 * (1 + dst.ilvl * 0.32) * (1 + dst.rar * 0.45) * Math.pow(src.up || 0, 1.35));
+/* Per card, by the item it goes into or comes out of. MVP and boss cards cost three times as much. */
+const cardFee = (it, ids) =>
+  ids.reduce((n, k) => n + Math.round(60 * (1 + it.ilvl * 0.32) * (1 + it.rar * 0.45) * (cardMvp(k) ? 3 : 1)), 0);
 /* Why an item can't be used here, or "" if it can. */
 const srcBlock = (it) => (it.broken ? "Broken" : !(it.up > 0) ? "+0" : it.locked ? "Locked" : "");
 const dstBlock = (it, src) =>
@@ -20089,6 +20100,74 @@ Object.assign(Game.prototype, {
       this.say("system", "", `Auto-transfer: +${r.up} moved from ${d.name} to ${t.name} for ${fmt(fee)} Zeny. ${d.name} is back to +0.`);
     }
     return r;
+  },
+  /* Opt-in, like autoRefine and with the same limits. One giver at a time: the piece just taken off first, then the bag item with
+     the best cards. MVP cards go first; what does not fit stays in the giver. All of it is paid for, or nothing moves. */
+  autoCards(id, found, off) {
+    const c = this.c,
+      t = this.findItem(id);
+    if (!c.pref || !c.pref.autoCard || !t || t.broken || freeSockets(t) < 1) return null;
+    const worth = (x) => itemValue({ ...x, up: 0 }),
+      best = (x) =>
+        x.cards
+          .filter((k) => cardFits(k, t))
+          .sort((a, b) => cardMvp(b) - cardMvp(a))
+          .slice(0, freeSockets(t)),
+      score = (x) => (x.id === off ? 100 : 0) + best(x).reduce((n, k) => n + (cardMvp(k) ? 5 : 1), 0);
+    const d = c.bag
+      .filter(
+        (x) =>
+          x.id !== t.id &&
+          !x.broken &&
+          !x.locked &&
+          x.cards &&
+          gearTag(x) === gearTag(t) &&
+          best(x).length &&
+          (!found || (worth(t) > worth(x) && betterThanWorn(c, { ...t, cards: [...(t.cards || []), ...best(x)] })))
+      )
+      .sort((a, b) => score(b) - score(a) || worth(a) - worth(b))[0];
+    if (!d) return null;
+    const L = best(d),
+      fee = cardFee(t, L),
+      names = L.map(cardName).join(" and ");
+    if (c.gold < fee) {
+      if (this.may("autocard", "", 1, 20000))
+        this.toast(`Auto-transfer: ${names} into ${t.name} costs ${fmt(fee)} Zeny. You have ${fmt(c.gold)}.`, "warn");
+      return null;
+    }
+    if (!this.pay({ gold: fee })) return null;
+    const rest = [...d.cards];
+    for (const k of L) rest.splice(rest.indexOf(k), 1);
+    const from = { ...d, cards: rest };
+    if (!rest.length) delete from.cards;
+    this.replaceItem(from);
+    this.replaceItem({ ...t, cards: [...(t.cards || []), ...L] });
+    this.toast(`Auto-transfer: ${names} set into ${t.name} (${fmt(fee)} Zeny)`, "quest");
+    this.say(
+      "system",
+      "",
+      `Auto-transfer: ${names} moved from ${d.name} to ${t.name} for ${fmt(fee)} Zeny.${rest.length ? ` ${rest.map(cardName).join(" and ")} stayed.` : ""}`
+    );
+    this.act("forge", true);
+    return { moved: L, left: rest, fee };
+  },
+  /* By hand: one card out of a socket and back into the collection. */
+  takeCard(itemId, k) {
+    const it = this.findItem(itemId),
+      c = this.c,
+      i = it && it.cards ? it.cards.indexOf(k) : -1;
+    if (i < 0 || it.broken) {
+      this.snd.play("deny");
+      return false;
+    }
+    if (!this.pay({ gold: cardFee(it, [k]) })) return false;
+    const o = { ...it, cards: it.cards.filter((x, n) => n !== i) };
+    if (!o.cards.length) delete o.cards;
+    this.replaceItem(o);
+    c.cards = { ...c.cards, [k]: Math.min(9999, ((c.cards && c.cards[k]) || 0) + 1) };
+    this.toast(`${cardName(k)} taken out of ${it.name}`, "quest");
+    this.act("forge", true);
+    return true;
   },
   /* Only takes what was shown and is still allowed when it is confirmed. */
   salvageBatch(ids, o) {
@@ -21512,7 +21591,7 @@ Object.assign(Game.prototype, {
     this.sig.news.set(q);
     if (q) setTimeout(() => this.nextNews(), 6000);
   },
-  /* Puts a card into a socket for good. */
+  /* Puts a card into a socket. It can move on by takeCard or autoCards, for a fee. */
   socketCard(id, itemId) {
     const it = this.findItem(itemId),
       c = this.c;
@@ -26657,6 +26736,7 @@ const CSS = `
 .g-plog{display:grid;gap:5px;padding:9px 11px;border-radius:8px;background:rgba(66,45,32,.86);color:#f4e8cf;font-size:15px;line-height:1.35}.g-plog>div{overflow-wrap:anywhere}.g-plog b{color:#a8f0b8}.g-plog .me b{color:#ffe08a}.g-plog .sys{color:#ffe27a}.g-plog .g-mut{color:#dccfb8}
 @media(max-width:410px){.touch .g-chat .hd{flex-wrap:wrap}.touch .g-chat .hd button{padding:4px 7px}.touch .g-chat .log{height:62px}}
 @media(max-height:520px){.touch .g-track{max-height:calc(100vh - 246px - var(--st) - var(--sb));overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}}
+.g-co{justify-content:space-between;gap:8px;margin-top:5px;flex-wrap:wrap}.g-co span{font-size:15px;min-width:0;overflow-wrap:anywhere}
 `;
 
 /* ---- small shared pieces ---- */
@@ -28111,6 +28191,7 @@ function CardsModal({ g }) {
     [ask, setAsk] = useState(null),
     id = own.includes(sel) ? sel : own[0],
     gear = id ? [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag].filter((it) => cardFits(id, it) && !it.broken) : [];
+  const full = [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag].filter((it) => it.cards && it.cards.length);
   return (
     <Win
       g={g}
@@ -28122,6 +28203,9 @@ function CardsModal({ g }) {
         </b>
       }
     >
+      <div className="g-set" style={{ marginBottom: 14 }}>
+        <AutoCards g={g} id="auto-card2" />
+      </div>
       {!own.length ? (
         <p className="g-note">No cards yet. Any monster can drop its card, elites more often, and MVPs one time in ten.</p>
       ) : (
@@ -28156,7 +28240,7 @@ function CardsModal({ g }) {
               Set it into
             </h3>
             <p className="g-mut" style={{ marginBottom: 7 }}>
-              A card can't be taken out again.
+              You can take a card out again, for a fee.
             </p>
             <div className="g-list">
               {gear.length ? (
@@ -28193,6 +28277,50 @@ function CardsModal({ g }) {
                 <p className="g-note">You have no gear this card fits.</p>
               )}
             </div>
+          </div>
+        </div>
+      )}
+      {full.length > 0 && (
+        <div id="card-out">
+          <h3 className="g-h" style={{ marginTop: 16 }}>
+            Take out
+          </h3>
+          <p className="g-mut" style={{ marginBottom: 7 }}>
+            The card goes back to your collection.
+          </p>
+          <div className="g-list">
+            {full.map((it) => (
+              <div className="g-li" key={it.id}>
+                <ItemBtn it={it} />
+                <div>
+                  <h4 style={{ color: inkOf(rarOf(it).color) }}>
+                    {it.name} [{sockets(it)}]
+                  </h4>
+                  {c.gear[it.slot] === it && <p className="g-mut">Equipped</p>}
+                  {it.cards.map((k, n) => {
+                    const key = it.id + ":" + n,
+                      fee = cardFee(it, [k]);
+                    return (
+                      <div className="g-row g-co" key={key}>
+                        <span>{cardName(k)}</span>
+                        <button
+                          className={"g-btn sm" + (ask === key ? " pri" : "")}
+                          disabled={it.broken || c.gold < fee}
+                          onClick={() => {
+                            if (ask === key) {
+                              g.takeCard(it.id, k);
+                              setAsk(null);
+                            } else setAsk(key);
+                          }}
+                        >
+                          {it.broken ? "Broken" : ask === key ? "Confirm" : `Take out (${fmt(fee)}z)`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -28585,6 +28713,21 @@ const LockBtn = ({ g, it }) => (
     {it.locked ? "Unlock" : "Lock"}
   </button>
 );
+const AutoCards = ({ g, id }) => (
+  <Toggle
+    id={id}
+    on={!!g.c.pref.autoCard}
+    set={(v) => {
+      const c = g.c;
+      c.pref = { ...c.pref, autoCard: v };
+      g.snd.play("click");
+      g.changed();
+      g.persist(true);
+    }}
+    label="Auto-Transfer Cards"
+    sub="When you equip an item with empty sockets, cards from the same kind of gear in your bag move into it by themselves, for a fee. The piece you take off gives first. New finds get cards only if they beat what you wear. Locked, broken and worn gear never gives its cards."
+  />
+);
 /* A row of items where each one that can't be used says why. */
 function PickRow({ items, why, on, pick, c }) {
   return (
@@ -28654,6 +28797,7 @@ function TransferPanel({ g }) {
         label="Auto-Transfer Refine"
         sub="When you equip an item, the highest refine in your bag moves onto it by itself, for the fee. New finds get it only if they beat what you wear. Locked, broken and worn gear never gives its level."
       />
+      <AutoCards g={g} id="auto-card" />
       {done && (
         <div className="g-note ok" role="status">
           {done}
