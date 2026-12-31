@@ -346,23 +346,20 @@ const JOB_TIER = ["Novice", "1st Job", "2nd Job", "3rd Job"],
   JOB_BASE = [1, 1.04, 1.08, 1.12];
 const JOBS = {
   bladeweaver: [
-    { name: "Novice", skills: [] },
+    { skills: [] },
     {
-      name: "Bladeweaver",
       skills: [
         ["twinfang", "pow", 0.1],
         ["whirl", "cd", 0.1],
       ],
     },
     {
-      name: "Oathblade",
       skills: [
         ["crescent", "pow", 0.15],
         ["leap", "cd", 0.15],
       ],
     },
     {
-      name: "Tempest Knight",
       skills: [
         ["tempest", "pow", 0.2],
         ["oath", "cd", 0.15],
@@ -370,23 +367,20 @@ const JOBS = {
     },
   ],
   pyromancer: [
-    { name: "Novice", skills: [] },
+    { skills: [] },
     {
-      name: "Pyromancer",
       skills: [
         ["bolt", "pow", 0.1],
         ["ring", "cd", 0.1],
       ],
     },
     {
-      name: "Emberwright",
       skills: [
         ["fireball", "pow", 0.15],
         ["ward", "cd", 0.15],
       ],
     },
     {
-      name: "Sunflare Sage",
       skills: [
         ["meteor", "pow", 0.2],
         ["cataclysm", "cd", 0.15],
@@ -394,28 +388,40 @@ const JOBS = {
     },
   ],
   shadowstalker: [
-    { name: "Novice", skills: [] },
+    { skills: [] },
     {
-      name: "Shadowstalker",
       skills: [
         ["knives", "pow", 0.1],
         ["step", "cd", 0.1],
       ],
     },
     {
-      name: "Duskblade",
       skills: [
         ["fan", "pow", 0.15],
         ["snare", "cd", 0.15],
       ],
     },
     {
-      name: "Nightveil",
       skills: [
         ["thousand", "pow", 0.2],
         ["vanish", "cd", 0.15],
       ],
     },
+  ],
+};
+/* Two job lines per class, chosen at the 1st job. They share the class's abilities and bonuses; the line is the title and icon. */
+const JOB_LINES = {
+  bladeweaver: [
+    { icon: "sword", names: ["Novice", "Swordsman", "Knight", "Rune Knight"] },
+    { icon: "hammer", names: ["Novice", "Merchant", "Blacksmith", "Mechanic"] },
+  ],
+  pyromancer: [
+    { icon: "staff", names: ["Novice", "Mage", "Wizard", "Warlock"] },
+    { icon: "cross", names: ["Novice", "Acolyte", "Priest", "Arch Bishop"] },
+  ],
+  shadowstalker: [
+    { icon: "dagger", names: ["Novice", "Thief", "Assassin", "Guillotine Cross"] },
+    { icon: "bow", names: ["Novice", "Archer", "Hunter", "Ranger"] },
   ],
 };
 
@@ -720,7 +726,7 @@ const STAT_NAME = {
   dmg: "Damage",
   hp: "Max Health",
   regen: "Health per sec",
-  gold: "Gold Found",
+  gold: "Zeny Found",
   wd: "Weapon Damage",
 };
 const PCT = { crit: 1, critDmg: 1, haste: 1, leech: 1, speed: 1, dmg: 1, hp: 1, gold: 1 };
@@ -766,7 +772,7 @@ const UNIQUES = {
   gluttony: {
     name: "Gluttony",
     slots: ["ring", "armor", "relic"],
-    text: "Gold you pick up heals you for 4% and adds 50% to all gold found.",
+    text: "Zeny you pick up heals you for 4% and adds 50% to all gold found.",
   },
   colossus: {
     name: "Colossus Marrow",
@@ -1465,7 +1471,14 @@ const jobMax = (level) => JOB_LEVEL.filter((l) => level >= l).length - 1;
 /* A save from before jobs (or a damaged value) gets the tier its level has already earned. */
 const fixJob = (job, level) => (Number.isInteger(job) && job >= 0 ? Math.min(job, jobMax(level)) : jobMax(level));
 const nextJob = (c) => (jobMax(c.level) > (c.job || 0) ? (c.job || 0) + 1 : 0);
-const jobName = (c) => (c.job ? JOBS[c.cls][c.job].name : `Novice ${CLASSES[c.cls].name}`);
+const jobLine = (c) => JOB_LINES[c.cls][c.line === 1 ? 1 : 0];
+const jobName = (c, tier = c.job || 0) => jobLine(c).names[tier];
+/* Job Lv counts up from the level where the current tier opens, so it needs no save data of its own. */
+const jobLevel = (c) => Math.max(1, c.level - JOB_LEVEL[c.job || 0] + 1);
+const jobReady = (c) => {
+  const n = nextJob(c);
+  return n === 1 ? "Job change ready!" : n ? `Change job: ${jobName(c, n)}` : "";
+};
 const jobMod = (c, id, kind) => {
   let v = 0;
   for (let i = 1; i <= (c.job || 0); i++) for (const [a, k, n] of JOBS[c.cls][i].skills) if (a === id && k === kind) v += n;
@@ -13184,7 +13197,7 @@ class Game {
       "level"
     );
     this.sig.levels.set(c.level);
-    if (!had && nextJob(c)) this.toast(`Job change ready: ${JOBS[c.cls][nextJob(c)].name}. Open your character.`, "quest");
+    if (!had && nextJob(c)) this.toast("Job change ready! Open your character.", "quest");
     this.changed();
     this.net.track();
     this.persist(true);
@@ -15483,7 +15496,7 @@ Object.assign(Game.prototype, {
     c.gold += q.gold;
     this.snd.play("quest");
     this.banner(q.title, "Quest complete", "quest");
-    this.toast(`+${fmt(q.gold)} gold`, "mat");
+    this.toast(`+${fmt(q.gold)} Zeny`, "mat");
     this.gainXp(xpNeed(Math.min(c.level, MAX_LEVEL - 1)) * 0.2 * q.xp);
     const give = (min, max) => {
       const it = rollItem({ cls: c.cls, ilvl: c.level + 1, min, max: max === undefined ? 4 : max, luck: 0.3 });
@@ -16080,7 +16093,7 @@ Object.assign(Game.prototype, {
     this.act("potion");
   },
   /* One tier per press. Health keeps its share of the new maximum; nothing else about the hero changes. */
-  changeJob() {
+  changeJob(line) {
     const c = this.c,
       p = this.p,
       n = nextJob(c);
@@ -16090,6 +16103,7 @@ Object.assign(Game.prototype, {
       this.snd.play("deny");
       return false;
     }
+    if (n === 1) c.line = line === 1 ? 1 : 0;
     c.job = n;
     this.recalc();
     this.snd.play("level");
@@ -16097,10 +16111,19 @@ Object.assign(Game.prototype, {
     F.ring(p.x, p.y, 10, 210, 0.9, "#ffd98a", 24);
     F.flash(p.x, p.y, 30, 230, "#ffe6a8", 0.7);
     for (let i = 0; i < 50; i++) F.ember(p.x, p.y, rnd(0, 60), "#ffd98a", { r: 34, up: 3, life: 1.4, s: 9 });
-    this.banner(JOBS[c.cls][n].name, JOB_TIER[n], "level");
+    this.banner(jobName(c), JOB_TIER[n], "level");
     this.changed();
     this.persist(true);
     return true;
+  },
+  /* Heroes from before job lines pick theirs once. */
+  pickLine(line) {
+    const c = this.c;
+    if (!c.job || c.line === 0 || c.line === 1) return;
+    c.line = line === 1 ? 1 : 0;
+    this.snd.play("quest");
+    this.changed();
+    this.persist(true);
   },
   spend(a, n = 1) {
     const c = this.c;
@@ -22182,6 +22205,11 @@ const CSS = `
 .g-jobs{margin-top:16px;display:grid;gap:7px}.g-jobs .g-h{margin-bottom:0!important}.g-jobs ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.g-jobs li{display:grid;align-content:center;justify-items:center;gap:1px;min-height:62px;padding:5px 3px;border-radius:6px;border:1px solid rgba(150,104,50,.4);background:rgba(255,250,234,.7);text-align:center;line-height:1.1}.g-jobs li b{font-size:14px}.g-jobs li small{font-size:12px;color:var(--mut)}.g-jobs li.done{background:#e6edc4}.g-jobs li.on{background:#fbe0a2;border-color:#b98334;box-shadow:0 0 0 1px #b98334}.g-jobs p{font-size:14.5px;line-height:1.3}
 @media(max-width:760px){.g-top{top:calc(131px + var(--st))}.touch .g-chat{top:calc(194px + var(--st))}}
 @media(max-height:520px){.g-top{top:calc(8px + var(--st))}.touch .g-chat{top:auto}.touch .g-track,.touch .g-rift{top:calc(124px + var(--st))}}
+.g-ji{width:15px;height:15px;flex:none;vertical-align:-3px;margin-right:4px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}.g-jobs li .g-ji{width:20px;height:20px;margin:0}.g-jobs li b{overflow-wrap:anywhere}
+.g-bar.xp{height:14px}.g-bar.xp b{font-size:11.5px;line-height:12px}
+.g-share{font-size:14.5px;color:var(--mut)}.g-share b{display:inline-block;margin-right:6px;padding:1px 9px 2px;border-radius:9px;background:#e6edc4;border:1px solid #9ab060;color:#3f5a1c}
+@media(max-width:760px){.g-top{top:calc(140px + var(--st))}.touch .g-chat{top:calc(203px + var(--st))}}
+@media(max-height:520px){.g-top{top:calc(8px + var(--st))}.touch .g-chat{top:auto}.touch .g-track,.touch .g-rift{top:calc(133px + var(--st))}}
 `;
 
 /* ---- small shared pieces ---- */
@@ -22198,6 +22226,20 @@ const PATHS = {
 const Ico = ({ n }) => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d={PATHS[n]} />
+  </svg>
+);
+const JOB_ICONS = {
+  novice: "M12 21V11M12 13c-5 0-7-3-7-7 5 0 7 3 7 7zM12 11c0-4 2-7 7-7 0 5-3 7-7 7",
+  sword: "M20 4l-1 4-9 9-3-3 9-9zM5 12l7 7M8 16l-4 4",
+  hammer: "M5 5h11l3 3v3H5zM11 11v10",
+  staff: "M7 21L14 10M16 3l1.500 3.500L21 8l-3.500 1.500L16 13l-1.500-3.500L11 8l3.500-1.500z",
+  cross: "M12 3v18M6.500 8.500h11",
+  dagger: "M12 3l3 6v5H9V9zM6.500 14h11M12 14v7",
+  bow: "M7 3c9 3 9 15 0 18M7 3v18M4 12h17M18 9l3 3-3 3",
+};
+const JobIcon = ({ n }) => (
+  <svg className="g-ji" viewBox="0 0 24 24" aria-hidden="true">
+    <path d={JOB_ICONS[n]} />
   </svg>
 );
 const useHud = (g, fn) => {
@@ -22284,7 +22326,7 @@ const Range = ({ id, v, set, min = 0, max = 100, step = 1, unit = "%", label }) 
 const Wallet = ({ c, mats = true }) => (
   <div className="g-wal">
     <span>
-      <img src={iconUrl("gold")} alt="Gold" />
+      <img src={iconUrl("gold")} alt="Zeny" />
       {fmt(c.gold)}
     </span>
     {mats &&
@@ -22300,7 +22342,7 @@ const Cost = ({ cost, c }) => (
   <span className="g-wal">
     {cost.gold > 0 && (
       <span className={c.gold < cost.gold ? "g-dn" : ""}>
-        <img src={iconUrl("gold")} alt="Gold" />
+        <img src={iconUrl("gold")} alt="Zeny" />
         {fmt(cost.gold)}
       </span>
     )}
@@ -22545,7 +22587,7 @@ function UnitFrame({ g }) {
       <div>
         <div className="g-name">
           <b>{c.name}</b>
-          <span>{fmt(c.gold)} gold</span>
+          <span>{fmt(c.gold)} Zeny</span>
         </div>
         <button
           className={"g-job" + (g.gm.on ? " gm" : nextJob(c) ? " on" : "")}
@@ -22554,13 +22596,14 @@ function UnitFrame({ g }) {
             g.modal(g.gm.on ? "settings" : "char");
           }}
         >
-          {g.gm.on
-            ? "GM test copy, not saving"
-            : nextJob(c)
-              ? `Change job: ${JOBS[c.cls][nextJob(c)].name}`
-              : c.job
-                ? `${JOB_TIER[c.job]}: ${jobName(c)}`
-                : jobName(c)}
+          {g.gm.on ? (
+            "GM test copy, not saving"
+          ) : (
+            <>
+              <JobIcon n={c.job ? jobLine(c).icon : "novice"} />
+              {jobReady(c) || jobName(c)}
+            </>
+          )}
         </button>
         <div className="g-bar">
           <i className="lag" ref={s("lag")} />
@@ -22572,8 +22615,12 @@ function UnitFrame({ g }) {
           <i ref={s("res")} style={{ background: `linear-gradient(${C.resColor},${mixHex(C.resColor, "#000000", 0.5)})` }} />
           <b ref={s("rt")} />
         </div>
-        <div className="g-bar thin" title="Experience">
-          <i ref={s("xp")} style={{ background: "#b58cff" }} />
+        <div className="g-bar xp" title="Experience">
+          <i ref={s("xp")} style={{ background: "#9a6fd0" }} />
+          <b>
+            Base Lv {c.level}
+            {c.asc ? `+${c.asc}` : ""} / Job Lv {jobLevel(c)}
+          </b>
         </div>
         <div className="g-buffs">
           {buffs.map(([k, n], i) => (
@@ -23475,18 +23522,13 @@ function GmTab({ g }) {
           </div>
           <div>
             <div className="l">Job</div>
-            <Seg
-              label="Job"
-              v={c.job}
-              set={(v) => g.gmDo("job", v)}
-              opts={JOB_TIER.map((t, i) => [i, t, i ? JOBS[c.cls][i].name : undefined])}
-            />
+            <Seg label="Job" v={c.job} set={(v) => g.gmDo("job", v)} opts={JOB_TIER.map((t, i) => [i, t, i ? jobName(c, i) : undefined])} />
           </div>
           <div>
             <div className="l">Give</div>
             <div className="g-btns">
               <button className="g-btn sm" onClick={Do("gold")}>
-                10,000 gold
+                10,000 Zeny
               </button>
               <button className="g-btn sm" onClick={Do("mats")}>
                 50 of each material
@@ -23692,35 +23734,63 @@ const betterThanWorn = (c, it) => {
 /* ---- character ---- */
 function JobPanel({ g }) {
   const c = g.c,
-    T0 = JOBS[c.cls],
     j = c.job || 0,
     n = nextJob(c),
-    up = j < 3 ? j + 1 : 0;
+    up = j < 3 ? j + 1 : 0,
+    two = JOB_LINES[c.cls],
+    fresh = !j,
+    open = j > 0 && c.line !== 0 && c.line !== 1;
   return (
     <div className="g-jobs">
       <h3 className="g-h">Job</h3>
       <ol>
-        {T0.map((t, i) => (
+        {JOB_TIER.map((t, i) => (
           <li key={i} className={i === j ? "on" : i < j ? "done" : ""} aria-current={i === j ? "step" : undefined}>
-            <small>{JOB_TIER[i]}</small>
-            {i > 0 && <b>{t.name}</b>}
-            <small>Level {JOB_LEVEL[i]}</small>
+            <JobIcon n={i ? (fresh ? "novice" : jobLine(c).icon) : "novice"} />
+            <small>{t}</small>
+            {i > 0 && <b>{fresh ? two.map((l) => l.names[i]).join(" / ") : jobName(c, i)}</b>}
+            <small>Base Lv {JOB_LEVEL[i]}</small>
           </li>
         ))}
       </ol>
+      {open && (
+        <div className="g-note">
+          <p>Your hero started before job lines existed. Pick one, once. Both have the same bonuses.</p>
+          <div className="g-btns" style={{ marginTop: 7 }}>
+            {two.map((l, k) => (
+              <button key={k} className="g-btn sm" onClick={() => g.pickLine(k)}>
+                <JobIcon n={l.icon} />
+                {l.names.slice(1).join(", ")}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {j > 0 && (
         <p>
-          <b>Now:</b> {[jobPerks(c.cls, j)[0], ...T0.slice(1, j + 1).flatMap((t, i) => jobPerks(c.cls, i + 1).slice(1))].join(", ")}.
+          <b>Now:</b>{" "}
+          {[jobPerks(c.cls, j)[0], ...JOBS[c.cls].slice(1, j + 1).flatMap((t, i) => jobPerks(c.cls, i + 1).slice(1))].join(", ")}.
         </p>
       )}
       {up > 0 ? (
         <>
           <p className="g-mut">
-            <b>{T0[up].name}:</b> {jobPerks(c.cls, up).join(", ")}.
+            <b>{fresh ? "1st Job" : jobName(c, up)}:</b> {jobPerks(c.cls, up).join(", ")}.
           </p>
-          <button className={"g-btn" + (n ? " pri" : "")} disabled={!n} onClick={() => g.changeJob()}>
-            {n ? `Change job to ${T0[n].name}` : `Next job at level ${JOB_LEVEL[up]}`}
-          </button>
+          {n === 1 ? (
+            <div className="g-btns">
+              {two.map((l, k) => (
+                <button key={k} className="g-btn pri" style={{ flex: 1 }} onClick={() => g.changeJob(k)}>
+                  <JobIcon n={l.icon} />
+                  Become {/^[AEIOU]/.test(l.names[1]) ? "an" : "a"} {l.names[1]}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <button className={"g-btn" + (n ? " pri" : "")} disabled={!n} onClick={() => g.changeJob()}>
+              {n ? `Change job to ${jobName(c, n)}` : `Next job at Base Lv ${JOB_LEVEL[up]}`}
+            </button>
+          )}
         </>
       ) : (
         <p className="g-mut">You have reached the highest job.</p>
@@ -23757,7 +23827,7 @@ function CharModal({ g, setTip }) {
       <div className="g-cols">
         <div>
           <p className="g-mut" style={{ marginBottom: 8 }}>
-            Level {c.level} {jobName(c)}
+            Base Lv {c.level}, Job Lv {jobLevel(c)}. {CLASSES[c.cls].name} {jobName(c)}
             {c.asc ? `, Ascension ${c.asc}` : ""}. {fmt(c.kills)} kills, {c.done} quests, best rift +{c.rift.best}.
           </p>
           <div className="g-doll">
@@ -23831,7 +23901,7 @@ function CharModal({ g, setTip }) {
               ["Lifesteal", s.leech.toFixed(1) + "%"],
               ["Move speed", "+" + s.speedPct.toFixed(1) + "%"],
               ["Health per sec", s.regen.toFixed(1)],
-              ["Gold found", "+" + Math.round(s.gold) + "%"],
+              ["Zeny found", "+" + Math.round(s.gold) + "%"],
             ].map(([k, v]) => (
               <div key={k}>
                 <span>{k}</span>
@@ -23926,7 +23996,7 @@ function TalentModal({ g }) {
             {r >= n.max ? "Mastered" : "Learn"}
           </button>
           <button className="g-btn sm" onClick={() => g.respec()}>
-            Reset{cost ? ` (${fmt(cost)}g)` : ""}
+            Reset{cost ? ` (${fmt(cost)}z)` : ""}
           </button>
         </div>
       </div>
@@ -24165,7 +24235,7 @@ function MapModal({ g }) {
           <div>
             <h4>{sel.name}</h4>
             <p className="g-mut">
-              Level {sel.level} {CLASSES[sel.cls].name}
+              Base Lv {sel.level} {CLASSES[sel.cls].name}
             </p>
           </div>
           <button className="g-btn pri" onClick={() => g.joinMate(sel.id)}>
@@ -24190,7 +24260,7 @@ function MateRow({ g, m }) {
       <div>
         <h4>{m.name}</h4>
         <p className="g-mut">
-          Level {m.level} {CLASSES[m.cls].name}, {z}
+          Base Lv {m.level} {CLASSES[m.cls].name}, {z}
         </p>
       </div>
       <button className="g-btn sm" disabled={!ok || !g.p} onClick={() => g.joinMate(m.id)}>
@@ -24257,7 +24327,7 @@ function PlayersModal({ g }) {
                 <div>
                   <h4>{c.name} (you)</h4>
                   <p className="g-mut">
-                    Level {c.level} {CLASSES[c.cls].name}
+                    Base Lv {c.level} / Job Lv {jobLevel(c)} {jobName(c)}
                   </p>
                 </div>
               </div>
@@ -24266,6 +24336,11 @@ function PlayersModal({ g }) {
               <MateRow key={m.id} g={g} m={m} />
             ))}
           </div>
+        )}
+        {s.mode === "live" && L.length > 0 && (
+          <p className="g-share">
+            <b>Even Share</b> Everyone who hits an enemy earns its full XP. Loot is separate for each player.
+          </p>
         )}
         {s.mode === "live" && !s.relay && DEFAULT_RELAY_URL && (
           <p className="g-mut">The fast connection is still waking up. Movement may look rougher for a minute.</p>
@@ -24384,10 +24459,10 @@ function ShopModal({ g, setTip }) {
       </div>
       <div className="g-btns" style={{ flex: "none", justifyContent: "flex-end" }}>
         <button className="g-btn sm" onClick={() => g.buyPot(k)}>
-          {fmt(g.potPrice(k))}g
+          {fmt(g.potPrice(k))}z
         </button>
         <button className="g-btn sm" onClick={() => g.buyPot(k, 5)}>
-          5 for {fmt(g.potPrice(k) * 5)}g
+          5 for {fmt(g.potPrice(k) * 5)}z
         </button>
         <button className="g-btn sm" disabled={c.mats.herb < 2} onClick={() => g.brew(k)}>
           Brew 2 (2 moonpetal)
@@ -24419,14 +24494,14 @@ function ShopModal({ g, setTip }) {
               </p>
             </div>
             <button className="g-btn sm" onClick={() => g.buy(it.id)}>
-              {fmt(buyPrice(it))}g
+              {fmt(buyPrice(it))}z
             </button>
           </div>
         ))}
       </div>
       <div className="g-btns" style={{ marginTop: 13 }}>
         <button className="g-btn" disabled={!junk.length} onClick={() => g.sell(junk.map((x) => x.id))}>
-          Sell {junk.length} common and uncommon ({fmt(junk.reduce((a, x) => a + itemValue(x), 0))}g)
+          Sell {junk.length} common and uncommon ({fmt(junk.reduce((a, x) => a + itemValue(x), 0))}z)
         </button>
       </div>
     </Win>
@@ -24435,7 +24510,7 @@ function ShopModal({ g, setTip }) {
 function BoardModal({ g }) {
   const c = g.c,
     s = g.story(),
-    rew = (q) => `${fmt(q.gold)} gold${q.item ? `, ${RARITY[q.item].name.toLowerCase()} or better gear` : ""}`;
+    rew = (q) => `${fmt(q.gold)} Zeny${q.item ? `, ${RARITY[q.item].name.toLowerCase()} or better gear` : ""}`;
   const next = 5 - (c.done % 5);
   return (
     <Win g={g} title="Quest board" w={760}>
