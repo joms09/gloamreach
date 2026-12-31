@@ -13645,6 +13645,7 @@ class RelayLink {
         }
         ws.onmessage = (e) => {
             let m;
+            this.rx = performance.now();
             try {
                 m = JSON.parse(e.data);
             }
@@ -13686,6 +13687,21 @@ class RelayLink {
             return false;
         this.ws.send(JSON.stringify(m));
         return true;
+    }
+    /* A phone that changes networks can keep a dead socket that still looks open. */
+    kick() {
+        const ws = this.ws;
+        this.kicked = performance.now();
+        if (ws) {
+            ws.onclose = ws.onmessage = null;
+            try {
+                ws.close();
+            }
+            catch (e) {
+                /* already closed */
+            }
+        }
+        this.drop();
     }
     drop() {
         const was = this.live;
@@ -13751,6 +13767,8 @@ class Net {
     }
     /* The free relay sleeps when nobody plays. Poke it from the title screen so it is awake in time. */
     wake() {
+        if (this.enabled && this.sig.v.mode === "off")
+            this.bump();
         if (!this.enabled || !DEFAULT_RELAY_URL || this.woke)
             return;
         this.woke = true;
@@ -14196,6 +14214,13 @@ class Net {
             if (was && !this.mates.length)
                 this.sent.clear();
             this.orphans();
+            const L = this.relay;
+            if (L &&
+                L.live &&
+                now - L.rx > 9000 &&
+                now - (L.kicked || -1e6) > 30000 &&
+                [...this.peers.values()].some((m) => m.rl && !m.away && m.zone !== "rift"))
+                L.kick();
         }
         for (const m of this.mates)
             this.glide(m, dt, now);
@@ -18328,6 +18353,7 @@ const CSS = `
 @media(max-width:760px){.g-cols{grid-template-columns:minmax(0,1fr)}.g-unit{grid-template-columns:50px minmax(0,158px);gap:7px}.g-face{width:50px;height:50px}.g-bar{height:14px}.g-bar b{font-size:11.5px;line-height:12px}.g-bar.res{height:11px}.g-mm{width:98px;height:98px}.g-track,.g-rift{width:min(200px,48vw);padding:6px 8px}.g-track h3{font-size:16px}.g-track p{font-size:13px}.g-top{left:calc(12px + var(--sl));top:calc(112px + var(--st));transform:none;width:min(208px,49vw);text-align:left}.g-tgt{margin:0}.g-boss h3{font-size:18px}.g-li.pot{flex-wrap:wrap}.g-li.pot>.g-btns{flex:1 0 100%!important;justify-content:flex-start!important}.g-ban{top:27%}.g-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.g-det{grid-template-columns:minmax(0,1fr);padding:11px 13px 12px}.g-go{width:100%}.g-body{padding:12px 13px 14px}.g-nd{margin:12px -13px -14px;padding:10px 13px;bottom:-14px}.g-win>header{padding:8px 9px 7px 14px}.g-win>header h2{font-size:25px}.g-tal{gap:6px}.g-br{padding:8px 4px 10px}.g-br h3{font-size:17px}.g-node{padding:7px 3px 6px!important}.g-node b{font-size:13.5px}.g-zone small{display:block;margin:0}.g-hud .g-pill span{display:none}.g-hud .g-on{width:40px;height:40px;padding:0!important;flex-direction:column;justify-content:center;gap:4px;border-radius:8px}.g-hud .g-on b{display:block;font-size:12px;line-height:1;font-weight:700}.g-hud .g-sy{position:absolute;right:76px;top:74px;width:26px;height:26px;padding:0!important;justify-content:center;z-index:2;background:rgba(14,10,18,.94)!important;border-color:var(--gold)!important}.g-hud .g-sy::after{content:"";position:absolute;inset:-8px}.g-tabs{padding:9px 13px 0}.g-logo{margin-top:52px}.g-abs img{width:32px;height:32px}}
 @media(max-height:520px){.g-logo{margin-top:0}.g-logo h1{font-size:52px}.g-logo p,.g-pick h2{display:none}.g-card canvas{height:84px}.g-pick{gap:7px}.g-det{padding:8px 13px;grid-template-columns:minmax(0,1fr) auto}.g-go{width:220px}.g-det p{font-size:14px;line-height:1.2}.g-go .g-btn{min-height:42px}.g-map{max-height:calc(100vh - 96px);max-width:calc(100vh - 96px)}.g-map button{font-size:12px;padding:3px 7px}.touch .g-chat{top:auto;bottom:calc(8px + var(--sb));left:calc(168px + var(--sl));width:230px}.touch .g-chat .log{height:62px}.touch .g-toasts{bottom:calc(92px + var(--sb))}.touch .g-act{bottom:calc(78px + var(--sb))}.g-mm{width:88px;height:88px}.g-doll canvas{height:170px}.g-ban{top:14%}.g-ban h2{font-size:38px}.g-top{top:calc(8px + var(--st))}.touch .g-stick{bottom:calc(14px + var(--sb))}.touch .g-arc{bottom:calc(58px + var(--sb))}.touch .g-track,.touch .g-rift{position:fixed;left:calc(12px + var(--sl));top:calc(100px + var(--st));width:196px;padding:6px 9px}}
 @media(max-width:900px) and (min-width:761px){.g-chat{width:210px}}
+@media(max-width:1430px){.gl:not(.touch) .g-chat{bottom:calc(104px + var(--sb))}}
 @media(prefers-reduced-motion:reduce){.gl *{animation-duration:.01s!important;transition:none!important}.g-ban{animation:none!important}}
 `;
 /* ---- small shared pieces ---- */
