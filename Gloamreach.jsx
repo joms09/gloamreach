@@ -1883,6 +1883,7 @@ const COIN_SHOP = [
   { id: "enriched", name: "Enriched catalyst", cost: 5 },
   { id: "hd", name: "HD catalyst", cost: 8 },
   { id: "scroll", name: "Repair Scroll", cost: 7 },
+  { id: "gilt", name: "3 Gilded Treats", cost: 6 },
 ];
 /* ---- progress flags in a save ---- */
 const zoneFound = (c, z) => ({
@@ -2621,6 +2622,254 @@ const skillTotal = (jl) => Math.round((90 * (jl - 1)) / (JOB_MAX - 1)),
     return n;
   };
 
+/* ---- Pets, the Adventure Handbook, and what a hero casts by itself. All of it is plain data in the save. ---- */
+/* food: what it eats. base: chance to tame at full health with a plain treat. give: what it does for you while it walks along, at Cordial. */
+const PETS = {
+  puff: { food: "greens", base: 0.34, give: { regenPct: 12 } },
+  hare: { food: "greens", base: 0.3, give: { speed: 2 } },
+  beetle: { food: "spark", base: 0.28, give: { armorPct: 4 } },
+  cap: { food: "greens", base: 0.3, give: { gold: 5 } },
+  wolf: { food: "meat", base: 0.24, give: { dmg: 2 } },
+  thorn: { food: "greens", base: 0.26, give: { xpb: 3 } },
+  wisp: { food: "spark", base: 0.22, give: { mag: 40 } },
+  treant: { food: "greens", base: 0.15, give: { hp: 3 } },
+  shard: { food: "spark", base: 0.22, give: { crit: 1.5 } },
+  stalker: { food: "meat", base: 0.18, give: { speed: 3 } },
+  sentinel: { food: "spark", base: 0.17, give: { xpb: 4 } },
+  golem: { food: "spark", base: 0.12, give: { armorPct: 6 } },
+  ghoul: { food: "meat", base: 0.18, give: { gold: 7 } },
+  imp: { food: "spark", base: 0.19, give: { dmg: 2.5 } },
+  brute: { food: "meat", base: 0.11, give: { hp: 4 } },
+  snowling: { food: "greens", base: 0.18, give: { mag: 60 } },
+  rimewolf: { food: "meat", base: 0.15, give: { dmg: 3 } },
+  owl: { food: "meat", base: 0.15, give: { xpb: 5 } },
+  icegolem: { food: "spark", base: 0.09, give: { ward: 2 } },
+  hound: { food: "meat", base: 0.13, give: { dmg: 3.5 } },
+  knight: { food: "spark", base: 0.1, give: { ward: 3 } },
+  seer: { food: "spark", base: 0.1, give: { xpb: 6 } },
+  colossus: { food: "spark", base: 0.07, give: { hp: 6 } },
+};
+const PET_STAT = {
+  regenPct: "health regeneration",
+  speed: "Move Speed",
+  armorPct: "armor",
+  gold: "Zeny found",
+  dmg: "damage",
+  xpb: "EXP",
+  mag: "pickup radius",
+  hp: "max health",
+  crit: "Crit Chance",
+  ward: "less damage taken",
+};
+const PET_ITEMS = {
+  treat: { name: "Friendly Treat", price: 45 },
+  gilt: { name: "Gilded Treat" },
+  greens: { name: "Clover Bundle", price: 14 },
+  meat: { name: "Smoked Jerky", price: 14 },
+  spark: { name: "Star Crumbs", price: 14 },
+  leaf: { name: "Album page" },
+};
+const PET_FOODS = ["greens", "meat", "spark"];
+/* Intimacy runs from 0 to 1000. k: how much of the pet's bonus you get. */
+const PET_MOODS = [
+    { at: 0, name: "Shy", k: 0 },
+    { at: 200, name: "Neutral", k: 0.5 },
+    { at: 750, name: "Cordial", k: 1 },
+    { at: 910, name: "Loyal", k: 1.5 },
+  ],
+  PET_CORDIAL = 750,
+  PET_START = 250,
+  PET_FEED = 30,
+  PET_FEED_CD = 20,
+  PET_AUTO_CD = 45,
+  PET_DECAY = 3;
+const moodIx = (q) => {
+    let i = 0;
+    PET_MOODS.forEach((m, n) => {
+      if (q.i >= m.at) i = n;
+    });
+    return i;
+  },
+  petMood = (q) => PET_MOODS[moodIx(q)],
+  petName = (q) => q.n || ENEMIES[q.t].name;
+const petGive = (q, k = petMood(q).k) => {
+  const o = {};
+  for (const s in PETS[q.t].give) o[s] = Math.round(PETS[q.t].give[s] * k * 10) / 10;
+  return o;
+};
+const petText = (q, k) =>
+  Object.entries(petGive(q, k))
+    .map(([s, v]) => `${s === "ward" ? "" : "+"}${v}% ${PET_STAT[s]}`)
+    .join(", ");
+const petOn = (c) => (c.pets && c.pets.on && c.pets.L.find((q) => q.t === c.pets.on)) || null;
+/* Expeditions: how long, and what one is worth against the shortest. */
+const PET_TRIPS = [
+    { m: 15, name: "15m", k: 1 },
+    { m: 60, name: "1h", k: 3.2 },
+    { m: 240, name: "4h", k: 10 },
+  ],
+  TRIP_MAX = 3,
+  PET_MAX = Object.keys(PETS).length;
+const tripEnd = (a) => a.at + a.m * 60000,
+  tripOf = (c, t) => c.pets.adv.find((a) => a.t === t) || null;
+/* What comes back was settled when the pet left, so looking twice changes nothing. */
+function tripLoot(a, mood = 2) {
+  const q = seeded((a.s % 1e6) + a.m * 7 + a.t.length),
+    k = PET_TRIPS.find((x) => x.m === a.m).k,
+    zi = ZONE_KEYS.indexOf(a.z),
+    lv = (ZONES[a.z].min + ZONES[a.z].max) / 2,
+    b = [0.8, 0.9, 1, 1.2][mood],
+    n = (v) => Math.floor(v + q());
+  return {
+    gold: Math.round((60 + lv * 11) * k * b * (0.85 + q() * 0.3)),
+    oridecon: n((0.35 + zi * 0.09) * k * b),
+    elunium: n((0.35 + zi * 0.09) * k * b),
+    coins: n(0.4 * k * b),
+    leaf: n(0.28 * k * b),
+    food: n(1.2 * k),
+  };
+}
+const seedPets = () => ({ L: [], on: null, auto: false, inv: { treat: 3, gilt: 0, greens: 3, meat: 3, spark: 3, leaf: 0 }, adv: [] });
+/* Whatever a save holds, this is what the game gets. A hero from before pets starts with a few treats. */
+function fixPets(o) {
+  const d = seedPets();
+  if (!o || typeof o !== "object" || Array.isArray(o)) return d;
+  const now = Date.now(),
+    seen = new Set(),
+    inv = o.inv && typeof o.inv === "object" ? o.inv : {};
+  d.L = (Array.isArray(o.L) ? o.L : [])
+    .filter((q) => q && typeof q.t === "string" && own(PETS, q.t) && !seen.has(q.t) && seen.add(q.t))
+    .map((q) => {
+      const r = { t: q.t, i: clamp(Math.floor(+q.i || 0), 0, 1000), f: clamp(Math.floor(+q.f || 0), 0, now) };
+      const n = cleanText(q.n, 14);
+      if (n) r.n = n;
+      return r;
+    });
+  for (const k in PET_ITEMS) d.inv[k] = clamp(Math.floor(+inv[k] || 0), 0, 9999);
+  d.auto = o.auto === true;
+  const out = new Set();
+  d.adv = (Array.isArray(o.adv) ? o.adv : [])
+    .filter(
+      (a) =>
+        a && seen.has(a.t) && !out.has(a.t) && ZONE_KEYS.includes(a.z) && PET_TRIPS.some((x) => x.m === a.m) && +a.at > 0 && out.add(a.t)
+    )
+    .slice(0, TRIP_MAX)
+    .map((a) => ({ t: a.t, z: a.z, m: a.m, at: Math.min(Math.floor(+a.at), now), s: Math.abs(Math.floor(+a.s || 0)) }));
+  d.on = seen.has(o.on) && !out.has(o.on) ? o.on : null;
+  return d;
+}
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/* ===== the Adventure Handbook =====
+   One book for all heroes on a save. It lives beside them, and each hero carries a copy, so an older page or a deleted hero can't lose it. */
+const ACC_KEYS = {
+  mob: Object.keys(ENEMIES),
+  mini: [
+    ...new Set(
+      Object.values(RARES)
+        .flat()
+        .map((r) => r[0])
+    ),
+  ],
+  boss: Object.keys(BOSSES),
+  wp: ZONE_KEYS.flatMap((z) => [z, z + "2"]),
+  mc: ZONE_KEYS.flatMap((z) => Array.from({ length: CHESTS }, (_, i) => z + "." + i)),
+  card: Object.keys(CARDS),
+};
+const ACC_SETS = [
+  { id: "mob", name: "Monsters", give: { hp: 1 }, text: "+1% max health" },
+  { id: "mini", name: "Mini-bosses", give: { dmg: 1 }, text: "+1% damage" },
+  { id: "boss", name: "MVPs and bosses", give: { dmg: 1.5 }, text: "+1.5% damage" },
+  { id: "wp", name: "Waypoints", give: { speed: 1 }, text: "+1% Move Speed" },
+  { id: "mc", name: "Treasure chests", give: { gold: 3 }, text: "+3% Zeny found" },
+  { id: "card", name: "Card Album", give: { dmg: 2, hp: 2 }, text: "+2% damage and max health" },
+];
+/* What one registered card gives for good. MVP and boss cards give three times as much. */
+const ALBUM_GIVE = { weapon: { dmg: 0.1 }, armor: { hpFlat: 6 }, garment: { gold: 0.1 }, accessory: { crit: 0.05 } },
+  ALBUM_PAGES = 6;
+const albumGive = (id) => {
+    const o = ALBUM_GIVE[CARDS[id].tag],
+      r = {};
+    for (const k in o) r[k] = Math.round(o[k] * (cardMvp(id) ? 3 : 1) * 100) / 100;
+    return r;
+  },
+  giveText = (o) =>
+    Object.entries(o)
+      .map(
+        ([k, v]) =>
+          `+${Math.round(v * 100) / 100}${k === "hpFlat" ? "" : "%"} ${{ hpFlat: "max health", dmg: "damage", gold: "Zeny found", crit: "Crit Chance", hp: "max health", speed: "Move Speed" }[k]}`
+      )
+      .join(", ");
+const fixAcc = (o) => {
+  const r = {};
+  for (const s in ACC_KEYS) {
+    r[s] = {};
+    const q = o && typeof o === "object" && o[s] && typeof o[s] === "object" ? o[s] : {};
+    for (const k of ACC_KEYS[s]) if (own(q, k) && q[k]) r[s][k] = 1;
+  }
+  return r;
+};
+/* Adds what b knows to a, in place. True if anything was new. */
+const joinAcc = (a, b) => {
+  let n = false;
+  for (const s in ACC_KEYS)
+    for (const k in (b && b[s]) || {})
+      if (!a[s][k]) {
+        a[s][k] = 1;
+        n = true;
+      }
+  return n;
+};
+/* What a hero's own record already proves, for saves from before the handbook. */
+const accFrom = (c) => {
+  const o = { mob: {}, mini: {}, boss: {}, wp: c.wp, mc: c.mc, card: {} };
+  for (const k in c.cards || {}) if (c.cards[k] > 0) o[BOSSES[k] ? "boss" : "mob"][k] = 1;
+  for (const k in c.bossKills || {}) o.boss[k] = 1;
+  for (const k in c.mvp || {}) o.boss[k] = 1;
+  for (const k in c.dgn || {}) if (c.dgn[k].n || c.dgn[k].h) o.boss[dungeonBy(k).boss] = 1;
+  return fixAcc(o);
+};
+const accHave = (a, s) => Object.keys((a && a[s]) || {}).length,
+  accDone = (a, s) => accHave(a, s) >= ACC_KEYS[s].length;
+function accGive(a) {
+  const g = {},
+    plus = (o) => {
+      for (const k in o) g[k] = (g[k] || 0) + o[k];
+    };
+  if (!a) return g;
+  for (const k in a.card || {}) if (CARDS[k]) plus(albumGive(k));
+  for (const s of ACC_SETS) if (accDone(a, s.id)) plus(s.give);
+  return g;
+}
+
+/* ===== skills a hero casts by itself ===== */
+/* These look after the hero or the party. buff: which effect to keep up. heal: cast when health is low. Everything else is an attack. */
+const AUTO_SELF = {
+  oath: { buff: "oath" },
+  overcharge: { buff: "charge" },
+  aegis: { buff: "aegis" },
+  hawk: { zone: "hawk" },
+  ward: { shield: 1 },
+  secondwind: { heal: 1, sp: 1 },
+  mend: { heal: 1, party: 1 },
+  sanctuary: { heal: 1, party: 1 },
+  vanish: { heal: 1 },
+};
+const autoKind = (id) => (!AUTO_SELF[id] ? "Attack" : AUTO_SELF[id].heal ? (id === "vanish" ? "Escape" : "Heal") : "Buff");
+const autoCan = (id) => own(ABILITIES, id) && !ABILITIES[id].basic;
+const fixAuto = (o) => {
+  const q = o && typeof o === "object" ? o : {},
+    pickOn = (x) => {
+      const r = {};
+      for (const k in x && typeof x === "object" ? x : {}) if (x[k] && autoCan(k)) r[k] = 1;
+      return r;
+    },
+    n = (v, a, b, d) => (Number.isFinite(+v) && v !== null && v !== "" && v !== undefined ? clamp(Math.round(+v), a, b) : d);
+  return { on: pickOn(q.on), boss: pickOn(q.boss), res: n(q.res, 0, 80, 0), hp: n(q.hp, 10, 95, 60), sp: n(q.sp, 0, 80, 0) };
+};
+const autoAny = (c) =>
+  !!c.au && Object.keys(c.au.on).some((id) => ABILITIES[id] && (CLASSES[c.cls].abilities.includes(id) || barOf(c).includes(id)));
+
 /* ============================ 3. STATS, ITEMS, CHARACTER =================== */
 
 const rarOf = (it) => RARITY[it.rar];
@@ -2875,6 +3124,9 @@ function newCharacter(cls, name) {
     bossKills: {},
     cards: {},
     mvp: {},
+    pets: seedPets(),
+    au: fixAuto(),
+    al: fixAcc(),
     auto: false,
     bornAt: Date.now(),
     tips: {},
@@ -2989,6 +3241,9 @@ function repairCharacter(c) {
     (b) => b && (b.kind !== "kill" || ENEMIES[b.target]) && (b.zone === "rift" || b.zone === "hub" || ZONES[b.zone])
   );
 
+  out.pets = fixPets(c.pets);
+  out.au = fixAuto(c.au);
+  out.al = fixAcc(c.al);
   out.party = fixParty(c.party);
   out.pref = {
     invites: obj(c.pref).invites !== false,
@@ -3021,6 +3276,9 @@ function computeStats(c, b = {}) {
   if (c.job >= 2)
     plus((JOB_LINES[c.cls][c.line === 1 ? 1 : 0].br[c.br || 0] || JOB_LINES[c.cls][c.line === 1 ? 1 : 0].br[0])[3], c.job - 1);
   for (const z in ZONE_BONUS) if (c.mc && zoneDone(c, z)) plus(ZONE_BONUS[z][0]);
+  if (c.al) plus(accGive(c.al));
+  const pet = petOn(c);
+  if (pet) plus(petGive(pet));
   const G = (k) => g[k] || 0,
     t = (id) => c.tal[id] || 0,
     s = {},
@@ -3037,6 +3295,8 @@ function computeStats(c, b = {}) {
   s.speed = C.speed * (1 + s.speedPct / 100) * (1 + (b.speed || 0) / 100);
   s.dmg = G("dmg") + (b.dmg || 0);
   s.gold = G("gold");
+  s.xpb = G("xpb");
+  s.mag = 1 + G("mag") / 100;
   s.hp = Math.round((C.hp + C.hpLvl * (L - 1) + s.vit * 9) * (1 + (G("hp") + t("warmblood") * 3 + t("ironhide") * 2) / 100) + G("hpFlat"));
   s.regen = (1.2 + s.vit * 0.09 + G("regen")) * (1 + t("warmblood") * 0.1) * (1 + G("regenPct") / 100);
   s.wd = (G("wd") || 6) * (1 + G("wdPct") / 100);
@@ -3340,12 +3600,15 @@ class SaveManager {
       chars: {},
       gone: (raw && raw.gone) || {},
       last: (raw && raw.last) || null,
+      acc: fixAcc(raw && raw.acc),
     };
     for (const k of CLASS_KEYS) {
       const c = raw && raw.chars && repairCharacter(raw.chars[k]);
       if (c) {
         c.at = c.at || out.updated_at;
         out.chars[k] = c;
+        joinAcc(out.acc, c.al);
+        joinAcc(out.acc, accFrom(c));
       }
     }
     return out;
@@ -3567,7 +3830,16 @@ class SaveManager {
     const cloud = this.clean(row.data),
       took = [],
       keep = [];
-    const out = { v: 1, updated_at: this.data.updated_at, chars: {}, gone: { ...cloud.gone, ...this.data.gone }, last: this.data.last };
+    const out = {
+      v: 1,
+      updated_at: this.data.updated_at,
+      chars: {},
+      gone: { ...cloud.gone, ...this.data.gone },
+      last: this.data.last,
+      acc: this.data.acc,
+    };
+    if (joinAcc(cloud.acc, this.data.acc)) keep.push("acc");
+    joinAcc(this.data.acc, cloud.acc);
     for (const k of new Set([...Object.keys(cloud.gone), ...Object.keys(this.data.gone)]))
       out.gone[k] = [cloud.gone[k], this.data.gone[k]].filter(Boolean).sort().pop();
     for (const k of CLASS_KEYS) {
@@ -17972,7 +18244,7 @@ Object.assign(Game.prototype, {
         if (d > 130) o.hold = false;
         else continue;
       }
-      const mag = o.kind === "item" ? 58 : 118;
+      const mag = (o.kind === "item" ? 58 : 118) * (this.s.mag || 1);
       if (d < mag && !(o.kind === "item" && o.full > this.time)) {
         const k = clamp((mag - d) / mag, 0, 1) * 520 + 90;
         o.x += ((p.x - o.x) / (d || 1)) * k * dt;
@@ -19266,7 +19538,18 @@ class Input {
     if (dn && !g.set.forceTouch && !e.repeat) g.sig.touch.set(false);
     this.keys[c] = dn;
     if (!dn || e.repeat) return;
-    const M = { KeyC: "char", KeyK: "talents", KeyI: "bag", KeyM: "map", KeyL: "skills", KeyP: "party", KeyN: "dungeons" }[c];
+    const M = {
+      KeyC: "char",
+      KeyK: "talents",
+      KeyI: "bag",
+      KeyM: "map",
+      KeyL: "skills",
+      KeyP: "party",
+      KeyN: "dungeons",
+      KeyB: "book",
+      KeyY: "pets",
+      KeyU: "auto",
+    }[c];
     if (M) {
       g.modal(M);
       return;
@@ -19284,6 +19567,7 @@ class Input {
     else if (c === "Tab") this.taps.add("tab");
     else if (c === "KeyR") g.setAuto(!g.c.auto);
     else if (c === "KeyG") g.toggleFarm();
+    else if (c === "KeyT") g.tame();
     else if (c === "Minus") this.queue = { i: 10 };
     else if (/^Digit[0-9]$/.test(c)) this.queue = { i: (+c[5] + 9) % 10 };
   }
@@ -22122,12 +22406,10 @@ Object.assign(Game.prototype, {
           p.autoT = 0.28;
           return this.tryCast(i, { a, k: ab.range ? clamp((d + 12) / ab.range, 0.1, 1) : 1 });
         };
-      if (F.skills)
-        for (const [i, when] of [...barOf(c).map((id, k) => [k + 6, id ? SKILLS[id].when : () => false]), ...FARM_SKILLS[c.cls]])
-          if (when(f) && go(i)) {
-            F.fight = d <= L;
-            return d <= L;
-          }
+      if (F.skills && this.farmCast(e, x, y, d, f, go)) {
+        F.fight = d <= L;
+        return d <= L;
+      }
       if (d <= L) go(0);
     }
     F.fight = d <= L;
@@ -24992,6 +25274,10 @@ const UNPACK = (r) => {
   return it;
 };
 /* The numbers on a profile. HIT and FLEE decide misses in duels. */
+const petFrom = (r) =>
+  Array.isArray(r) && typeof r[0] === "string" && own(PETS, r[0])
+    ? { t: r[0], n: cleanText(r[1], 14), m: Math.round(num(r[2], 0, 3)) }
+    : null;
 const pubStats = (c, s) => {
   const b = s.wd * (1 + s.dmg / 100);
   return [
@@ -25052,7 +25338,13 @@ Object.assign(Game.prototype, {
       hid: hid ? 1 : 0,
       st: hid ? 0 : pubStats(c, s),
       eq: hid ? 0 : this.myGear(),
+      pt: hid ? 0 : this.myPet(),
     };
+  },
+  /* The pet others see: kind, name and how fond it is. Hidden together with the gear. */
+  myPet() {
+    const q = petOn(this.c);
+    return q ? [q.t, q.n || "", moodIx(q)] : 0;
   },
   /* Sent when something on it changed or someone new arrived, at most every 4 seconds. */
   profTick() {
@@ -25093,6 +25385,7 @@ Object.assign(Game.prototype, {
         hid: p.hid === 1,
         st: Array.isArray(p.st) && p.hid !== 1 ? STAT_PUB.map((_, i) => Math.round(num(p.st[i], 0, 1e9))) : null,
         eq: Array.isArray(p.eq) && p.hid !== 1 ? p.eq.slice(0, SLOTS.length).map(UNPACK).filter(Boolean) : null,
+        pet: p.hid !== 1 ? petFrom(p.pt) : null,
         at: Date.now(),
       };
     if (o.hid && was && was.peek && this.gm.ok) {
@@ -25129,6 +25422,7 @@ Object.assign(Game.prototype, {
       hid: false,
       st: pubStats(c, s),
       eq: SLOTS.map((k) => c.gear[k]),
+      pet: chance(0.6) ? petFrom([pick(Object.keys(PETS).filter((k) => ZONES[ENEMIES[k].zone].min <= L)), "", irnd(1, 3)]) : null,
       dr: s.dr,
     });
   },
@@ -25150,6 +25444,7 @@ Object.assign(Game.prototype, {
         st: pubStats(c, s),
         eq: this.myGear().map(UNPACK).filter(Boolean),
         hidden: c.pref.showEq === false,
+        pet: petFrom(this.myPet()),
       };
     }
     const b = q.id && this.bots.find((x) => x.id === q.id);
@@ -25172,6 +25467,7 @@ Object.assign(Game.prototype, {
       jl: o ? o.jl : null,
       st: peek ? peek.st : o && o.st,
       eq: peek ? peek.eq : o && o.eq,
+      pet: peek ? peek.pet : o && o.pet,
       hid: !!(o && o.hid && !peek),
       peek: !!peek,
       wait: !o,
@@ -25231,7 +25527,7 @@ Object.assign(Game.prototype, {
         x = await S.encrypt(
           { name: "AES-GCM", iv },
           key,
-          new TextEncoder().encode(JSON.stringify({ st: pubStats(this.c, computeStats(this.c)), eq: this.myGear() }))
+          new TextEncoder().encode(JSON.stringify({ st: pubStats(this.c, computeStats(this.c)), eq: this.myGear(), pt: this.myPet() }))
         );
       this.gmPost("prof", { to: from, x: b64(x), iv: b64(iv), pk: b64(await S.exportKey("raw", mine.publicKey)), n: uid() });
     } catch (e) {
@@ -25263,6 +25559,7 @@ Object.assign(Game.prototype, {
       r.peek = {
         st: STAT_PUB.map((_, i) => Math.round(num(o.st[i], 0, 1e9))),
         eq: o.eq.slice(0, SLOTS.length).map(UNPACK).filter(Boolean),
+        pet: petFrom(o.pt),
       };
       this.changed();
     } catch (e) {
@@ -25366,7 +25663,7 @@ Object.assign(Game.prototype, {
     if (!d) return;
     if (p.t === "ask") {
       const back = (why) => this.gmPost("duel", { t: "no", to: m.id, d, why, n: uid() + "b" });
-      if (D || this.p.state === "dead" || this.world.kind !== "reach" || !this.net.here(m)) {
+      if (D || this.farm || this.p.state === "dead" || this.world.kind !== "reach" || !this.net.here(m)) {
         back("busy");
         return;
       }
@@ -25848,6 +26145,553 @@ let duelAside;
   };
 }
 
+/* ---- Auto-Buffs and Auto-Skills: what auto-attack and auto farm cast besides the basic attack ---- */
+Object.assign(Game.prototype, {
+  setAu(o) {
+    const c = this.c;
+    if (!c) return;
+    c.au = fixAuto({ ...c.au, ...o });
+    this.snd.play("click");
+    this.changed();
+    this.persist(true);
+  },
+  autoToggle(id, on = !this.c.au.on[id]) {
+    if (!autoCan(id)) return false;
+    const q = { ...this.c.au.on };
+    if (on) q[id] = 1;
+    else delete q[id];
+    this.setAu({ on: q });
+    this.toast(
+      `${ABILITIES[id].name}: auto ${on ? "on" : "off"}${on && !this.c.auto && !this.farm ? ". Turn on Auto to use it" : ""}`,
+      "info"
+    );
+    return true;
+  },
+  autoScope(id, boss) {
+    const q = { ...this.c.au.boss };
+    if (boss) q[id] = 1;
+    else delete q[id];
+    this.setAu({ boss: q });
+  },
+  /* Mini-bosses, zone MVPs, dungeon and rift bosses. Ordinary elites are not. A player in a duel never counts. */
+  isBig(e) {
+    return !e.duel && !!(e.boss || e.rare);
+  },
+  autoFoe(e) {
+    return this.alive(e) && !e.hidden && !e.duel;
+  },
+  /* The nearest reachable part of the nearest enemy that passes. */
+  autoNear(reach, ok) {
+    const p = this.p;
+    let b = null,
+      m = reach;
+    for (const e of this.enemies) {
+      if (!this.autoFoe(e) || (ok && !ok(e))) continue;
+      this.parts(e, (x, y, r) => {
+        const d = hyp(x - p.x, y - p.y) - r;
+        if (d < m) {
+          m = d;
+          b = { e, x, y, d };
+        }
+        return false;
+      });
+    }
+    if (b) b.d = m;
+    return b;
+  },
+  /* Seconds a kept-up effect still has. */
+  autoLeft(id) {
+    const q = AUTO_SELF[id],
+      p = this.p;
+    if (q.buff) return this.buffs[q.buff] || 0;
+    if (q.shield) return p.shield > 0 ? p.shieldT : 0;
+    if (q.zone) {
+      let t = 0;
+      for (const z of this.zones) if (z.look === q.zone && !z.vis) t = Math.max(t, z.dur - z.t);
+      return t;
+    }
+    return 0;
+  },
+  autoReady(i, id) {
+    const p = this.p,
+      ab = ABILITIES[id];
+    return !!ab && this.c.level >= ab.lvl && p.res >= ab.cost && (id === "step" && this.tal("doublestep") ? p.charges > 0 : p.cds[i] <= 0);
+  },
+  autoSlots() {
+    const c = this.c,
+      L = [];
+    for (let i = 1; i < 11; i++) {
+      const id = slotId(c, i);
+      if (id && c.au.on[id]) L.push([i, id]);
+    }
+    return L;
+  },
+  /* Heals first, then whatever has run out or is about to. */
+  autoSelf() {
+    const p = this.p,
+      au = this.c.au,
+      hp = p.hp / this.s.hp,
+      L = this.autoSlots()
+        .filter(([, id]) => AUTO_SELF[id])
+        .sort((a, b) => (AUTO_SELF[b[1]].heal || 0) - (AUTO_SELF[a[1]].heal || 0));
+    for (const [i, id] of L) {
+      if (!this.autoReady(i, id)) continue;
+      const q = AUTO_SELF[id];
+      let go;
+      if (q.heal) {
+        go = hp < au.hp / 100 || (!!q.sp && au.sp > 0 && p.res < au.sp);
+        if (!go && q.party)
+          for (const m of this.net.mates)
+            if (this.inParty(m.id) && m.state !== "dead" && m.max > 0 && m.hp / m.max < au.hp / 100 && hyp(m.x - p.x, m.y - p.y) < 280) {
+              go = true;
+              break;
+            }
+      } else go = this.autoLeft(id) < 2;
+      if (go && this.tryCast(i, { a: p.aim, k: 1 })) return true;
+    }
+    return false;
+  },
+  /* May this attack be spent on this enemy? Scope and the SP kept back for buffs. */
+  autoAllows(id, e) {
+    const au = this.c.au,
+      ab = ABILITIES[id];
+    if (AUTO_SELF[id]) return true;
+    if (au.boss[id] && !this.isBig(e)) return false;
+    return !(ab.cost > 0) || this.p.res - ab.cost >= au.res;
+  },
+  /* Only the distance part of a skill's own rule: near and big are given, so it fires on cooldown. */
+  autoInReach(i, id, d) {
+    const ab = ABILITIES[id],
+      f = { d, near: 9, big: true, hp: 0.01, res: 100 },
+      w = i > 5 ? SKILLS[id].when : (FARM_SKILLS[this.c.cls].find((q) => q[0] === i) || [])[1];
+    return (!ab.range || d <= ab.range + 20) && (w ? w(f) : d < (ab.range || 300));
+  },
+  autoAim(b) {
+    const lead = this.c.cls === "bladeweaver" ? 0 : clamp(b.d / 700, 0, 0.4);
+    return Math.atan2(b.y + (b.e.vy || 0) * lead - this.p.y, b.x + (b.e.vx || 0) * lead - this.p.x);
+  },
+  autoStrike(b, B) {
+    const p = this.p,
+      L = this.autoSlots()
+        .filter(([, id]) => !AUTO_SELF[id])
+        .sort((x, y) => ABILITIES[y[1]].cd - ABILITIES[x[1]].cd);
+    for (const [i, id] of L) {
+      const t = this.c.au.boss[id] ? B : b;
+      if (!t || !this.autoReady(i, id) || !this.autoAllows(id, t.e) || !this.autoInReach(i, id, t.d)) continue;
+      const ab = ABILITIES[id],
+        a = this.autoAim(t);
+      p.autoA = a;
+      p.autoT = 0.28;
+      if (this.tryCast(i, { a, k: ab.range ? clamp((t.d + 12) / ab.range, 0.1, 1) : 1 })) return true;
+    }
+    return false;
+  },
+  /* With auto-attack on and standing still. A duel is between two people, so nothing here fires in one. */
+  autoSkills(raw) {
+    const p = this.p,
+      c = this.c;
+    if (
+      !c.auto ||
+      this.farm ||
+      this.path ||
+      this.duel ||
+      p.state !== "idle" ||
+      p.buf ||
+      p.gcd > 0 ||
+      p.whirl > 0 ||
+      p.dashBuf > 0 ||
+      this.buffs.vanish ||
+      this.gathering ||
+      !autoAny(c)
+    )
+      return false;
+    const melee = c.cls === "bladeweaver",
+      b = this.autoNear(melee ? (this.combat > 0 ? 300 : AUTO_REACH[c.cls]) : 470);
+    if (!b && this.combat <= 0) return false;
+    if (this.autoSelf()) return true;
+    if (hyp(raw.x, raw.y) > 0.1 || (p.autoHold || 0) > this.time || !b) return false;
+    const B = this.autoNear(470, (e) => this.isBig(e));
+    if (!this.autoStrike(b, B)) return false;
+    if (!this.target()) this.setTarget(b.e);
+    return true;
+  },
+  /* Auto farm: your own choice once you have made one, and the hero's judgement until then. */
+  farmCast(e, x, y, d, f, go) {
+    const c = this.c;
+    if (e.duel) return false;
+    if (autoAny(c))
+      return this.autoSelf() || this.autoStrike({ e, x, y, d }, this.isBig(e) ? { e, x, y, d } : this.autoNear(470, (q) => this.isBig(q)));
+    for (const [i, when] of [...barOf(c).map((id, k) => [k + 6, id ? SKILLS[id].when : () => false]), ...FARM_SKILLS[c.cls]]) {
+      const id = slotId(c, i);
+      if (id && when(f) && this.autoAllows(id, e) && go(i)) return true;
+    }
+    return false;
+  },
+  autoTick() {
+    const p = this.p,
+      c = this.c;
+    if (!p || !c || !(c.auto || this.farm) || this.combat <= 0 || this.duel || p.state === "dead") return;
+    if (c.au.sp > 0 && p.res < c.au.sp && p.potE <= 0 && c.pots.en > 0) this.potion("en");
+  },
+});
+{
+  const G = Game.prototype,
+    auto = G.autoStep;
+  G.autoStep = function (raw) {
+    return this.autoSkills(raw) ? undefined : auto.call(this, raw);
+  };
+  const pt = G.partyTick;
+  G.partyTick = function () {
+    pt.call(this);
+    this.autoTick();
+    this.petTick();
+  };
+}
+
+/* ---- Taming, pets, expeditions and the handbook ---- */
+Object.assign(Game.prototype, {
+  /* The chance shown is the chance rolled. Hurt monsters and lower levels are easier. null: this one can't be tamed. */
+  tameOdds(e, k = "treat") {
+    if (!e || !this.alive(e) || e.boss || e.rare || e.elite || e.duel || e.add || !own(PETS, e.type)) return null;
+    return clamp(
+      PETS[e.type].base *
+        (1 + 1.2 * (1 - clamp(e.hp / e.max, 0, 1))) *
+        clamp(1 + (this.c.level - e.level) * 0.02, 0.4, 1.4) *
+        (k === "gilt" ? 2 : 1),
+      0.02,
+      0.95
+    );
+  },
+  tame(k) {
+    const c = this.c,
+      p = this.p,
+      e = this.target(),
+      P = c.pets,
+      no = (t) => {
+        this.toast(t, "warn");
+        this.snd.play("deny");
+        return null;
+      };
+    if (!k) k = P.inv.treat > 0 || !P.inv.gilt ? "treat" : "gilt";
+    const odds = this.tameOdds(e, k);
+    if (!p || p.state === "dead") return null;
+    if (!e) return no("Pick a monster first");
+    if (odds === null) return no("This one can't be tamed");
+    if (P.L.some((q) => q.t === e.type)) return no(`You already have a ${ENEMIES[e.type].name}`);
+    if (!(P.inv[k] > 0)) return no("You have no treats. Sefa sells them");
+    if (hyp(e.x - p.x, e.y - p.y) > 380) return no("Get closer to tame it");
+    if ((this.tameAt || 0) > this.time) return null;
+    this.tameAt = this.time + 1.2;
+    P.inv[k]--;
+    this.fx.beam(p.x, p.y, 30, e.x, e.y, e.h * 0.5, "#ffd98a", 0.25, 3, 10);
+    this.snd.play("gold");
+    const hit = R() < odds;
+    if (!hit) {
+      this.fx.text(e.x, e.y, e.h + 8, "Not yet", "info");
+      if (!e.tgt && !e.puppet) e.tgt = p;
+      this.changed();
+      this.persist();
+      return false;
+    }
+    this.fx.ring(e.x, e.y, 8, 90, 0.6, "#ff9ab8", 12);
+    this.fx.burst(e.x, e.y, 24, 24, "#ffb3cc", { sp: 160, up: 220, s: 8 });
+    const nm = ENEMIES[e.type].name,
+      t = e.type;
+    P.L = [...P.L, { t, i: PET_START, f: 0 }];
+    this.setTarget(null);
+    if (e.puppet) this.net.hit(e, e.max * 3);
+    else {
+      e.tagged = false;
+      this.kill(e, false);
+    }
+    this.learn("mob", t);
+    if (!petOn(c)) P.on = t;
+    this.banner(`${nm} tamed`, petText({ t, i: PET_START }, 1) + " at Cordial", "level");
+    this.say("system", "", `${nm} is your pet now.`);
+    this.act("quest", true);
+    return true;
+  },
+  summon(t) {
+    const P = this.c.pets,
+      q = P.L.find((x) => x.t === t);
+    if (t && (!q || tripOf(this.c, t))) {
+      this.toast("That pet is away", "warn");
+      this.snd.play("deny");
+      return false;
+    }
+    P.on = t || null;
+    this.petOut = null;
+    this.petAge = 0;
+    this.act("click", true);
+    return true;
+  },
+  namePet(t, n) {
+    const P = this.c.pets;
+    P.L = P.L.map((q) => {
+      if (q.t !== t) return q;
+      const o = { ...q },
+        v = cleanText(n, 14);
+      if (v) o.n = v;
+      else delete o.n;
+      return o;
+    });
+    this.act("click", true);
+  },
+  /* Food makes a pet fonder of you. It takes a moment to eat, so tapping fast wastes nothing. */
+  feedPet(t, auto) {
+    const c = this.c,
+      P = c.pets,
+      q = P.L.find((x) => x.t === t);
+    if (!q || tripOf(c, t)) return false;
+    const f = PETS[t].food,
+      now = Date.now(),
+      no = (m) => {
+        if (!auto) {
+          this.toast(m, "warn");
+          this.snd.play("deny");
+        }
+        return false;
+      };
+    if (q.i >= 1000) return no(`${petName(q)} could not love you more`);
+    if (now - (q.f || 0) < (auto ? PET_AUTO_CD : PET_FEED_CD) * 1000) return no(`${petName(q)} is still eating`);
+    if (!(P.inv[f] > 0)) return no(`No ${PET_ITEMS[f].name} left. Sefa sells it`);
+    const was = petMood(q);
+    P.inv[f]--;
+    q.i = Math.min(1000, q.i + PET_FEED);
+    q.f = now;
+    const m = petMood(q);
+    if (P.on === t && this.p) this.fx.text(this.p.x - 30, this.p.y, 40, `+${PET_FEED}`, "xp");
+    if (m !== was) {
+      this.toast(`${petName(q)} is ${m.name} now`, "quest");
+      this.recalc();
+    }
+    if (!auto) this.snd.play("loot");
+    this.changed();
+    this.persist();
+    return true;
+  },
+  setAutoFeed(on) {
+    this.c.pets.auto = !!on;
+    this.petOut = null;
+    this.act("click", true);
+  },
+  /* Once a second. Feelings fade only while the pet is out with you, a little each minute. */
+  petTick() {
+    const c = this.c;
+    if (!c || !this.p) return;
+    this.accSync();
+    const P = c.pets,
+      q = petOn(c),
+      now = Date.now();
+    let any = false;
+    if (q) {
+      this.petAge = (this.petAge || 0) + 1;
+      if (this.petAge >= 60) {
+        this.petAge = 0;
+        const was = moodIx(q);
+        q.i = Math.max(0, q.i - PET_DECAY);
+        if (moodIx(q) !== was) {
+          this.recalc();
+          this.toast(`${petName(q)} is only ${petMood(q).name} now`, "warn");
+        }
+        any = true;
+      }
+      if (P.auto && q.i < PET_CORDIAL) {
+        const f = PETS[q.t].food;
+        if (P.inv[f] > 0) {
+          this.petOut = null;
+          this.feedPet(q.t, true);
+        } else if (this.petOut !== q.t) {
+          this.petOut = q.t;
+          this.toast(`Auto-Feed: no ${PET_ITEMS[f].name} left for ${petName(q)}`, "warn");
+        }
+      }
+    }
+    const S = this.tripSeen || (this.tripSeen = new Set());
+    for (const a of P.adv) {
+      const id = a.t + a.at;
+      if (tripEnd(a) <= now && !S.has(id)) {
+        S.add(id);
+        this.toast(`${petName(P.L.find((x) => x.t === a.t))} is back from ${ZONES[a.z].name}`, "quest");
+        this.snd.play("quest");
+        any = true;
+      }
+    }
+    if (any) this.changed();
+  },
+  /* ===== expeditions ===== */
+  sendPet(t, z, m) {
+    const c = this.c,
+      P = c.pets,
+      no = (x) => {
+        this.toast(x, "warn");
+        this.snd.play("deny");
+        return false;
+      };
+    if (!P.L.some((q) => q.t === t) || !PET_TRIPS.some((x) => x.m === m) || !ZONE_KEYS.includes(z)) return false;
+    if (P.on === t) return no("Dismiss this pet first");
+    if (tripOf(c, t)) return no("That pet is already away");
+    if (P.adv.length >= TRIP_MAX) return no(`${TRIP_MAX} pets can be away at once`);
+    if (c.level < ZONES[z].min) return no(`${ZONES[z].name} needs Base Lv ${ZONES[z].min}`);
+    P.adv = [...P.adv, { t, z, m, at: Date.now(), s: Math.floor(R() * 1e6) }];
+    this.toast(`${petName(P.L.find((q) => q.t === t))} sets out for ${ZONES[z].name}`, "quest");
+    this.act("quest", true);
+    return true;
+  },
+  /* The trip leaves the list before anything is paid, and is saved at once: it can only be claimed one time. */
+  claimPet(t) {
+    const c = this.c,
+      P = c.pets,
+      a = tripOf(c, t);
+    if (!a || Date.now() < tripEnd(a)) return null;
+    const q = P.L.find((x) => x.t === t),
+      L = tripLoot(a, moodIx(q));
+    P.adv = P.adv.filter((x) => x !== a);
+    c.gold += L.gold;
+    c.mats.oridecon += L.oridecon;
+    c.mats.elunium += L.elunium;
+    c.coins = Math.min(99999, (c.coins || 0) + L.coins);
+    P.inv.leaf += L.leaf;
+    P.inv[PETS[t].food] += L.food;
+    this.toast(`${petName(q)} brought ${tripText(L)}`, "quest");
+    this.say("system", "", `${petName(q)} came back from ${ZONES[a.z].name} with ${tripText(L)}.`);
+    this.act("loot", true);
+    return L;
+  },
+  callPet(t) {
+    const P = this.c.pets,
+      a = tripOf(this.c, t);
+    if (!a || Date.now() >= tripEnd(a)) return false;
+    P.adv = P.adv.filter((x) => x !== a);
+    this.act("click", true);
+    return true;
+  },
+  petReady() {
+    const n = Date.now();
+    return this.c && this.c.pets ? this.c.pets.adv.filter((a) => tripEnd(a) <= n).length : 0;
+  },
+  petPrice(k) {
+    return Math.round(PET_ITEMS[k].price * (1 + this.c.level * 0.16));
+  },
+  buyPet(k, n = 1) {
+    if (!PET_ITEMS[k] || !PET_ITEMS[k].price || !this.pay({ gold: this.petPrice(k) * n })) return false;
+    this.c.pets.inv[k] += n;
+    this.act("gold", true);
+    return true;
+  },
+
+  /* ===== the handbook ===== */
+  /* The hero's copy and the shared book are the same object while playing. */
+  accSync() {
+    const A = this.saves.data.acc,
+      c = this.c;
+    if (!A || !c) return;
+    if (c.al !== A) {
+      joinAcc(A, c.al);
+      c.al = A;
+      this.recalc();
+    }
+    for (const s of ["wp", "mc"]) for (const k in c[s]) if (!A[s][k]) this.learn(s, k, true);
+  },
+  learn(s, k, quiet) {
+    const A = this.saves.data.acc;
+    if (!A || !ACC_KEYS[s].includes(k) || A[s][k]) return false;
+    A[s][k] = 1;
+    if (!quiet) this.toast(`Handbook: ${s === "mob" ? ENEMIES[k].name : s === "boss" ? BOSSES[k].name.split(",")[0] : k}`, "info");
+    if (accDone(A, s)) {
+      const q = ACC_SETS.find((x) => x.id === s);
+      this.recalc();
+      this.banner(`${q.name} complete`, `${q.text}, for every hero`, "level");
+      this.say("system", "", `Handbook: ${q.name} complete. ${q.text} for every hero.`);
+    }
+    this.changed();
+    this.persist(true);
+    return true;
+  },
+  /* Puts one card in the album for good. A second copy is never taken. */
+  register(id, pages) {
+    const c = this.c,
+      A = this.saves.data.acc,
+      no = (t) => {
+        this.toast(t, "warn");
+        this.snd.play("deny");
+        return false;
+      };
+    if (!own(CARDS, id) || !A) return false;
+    if (A.card[id]) return no(`${cardName(id)} is in the album already`);
+    if (pages) {
+      if (cardMvp(id)) return no("Only the real card will do for this one");
+      if (c.pets.inv.leaf < ALBUM_PAGES) return no(`That takes ${ALBUM_PAGES} album pages`);
+      c.pets.inv.leaf -= ALBUM_PAGES;
+    } else {
+      if (!((c.cards && c.cards[id]) > 0)) return no("You don't have that card");
+      const q = { ...c.cards };
+      if (--q[id] <= 0) delete q[id];
+      c.cards = q;
+    }
+    this.toast(`${cardName(id)} registered: ${giveText(albumGive(id))}`, "quest");
+    this.learn("card", id, true);
+    this.act("lootEpic", true);
+    return true;
+  },
+});
+const tripText = (L) =>
+  [
+    `${fmt(L.gold)} Zeny`,
+    L.oridecon && `${L.oridecon} Oridecon`,
+    L.elunium && `${L.elunium} Elunium`,
+    L.coins && `${L.coins} Kafra Coin${L.coins > 1 ? "s" : ""}`,
+    L.leaf && `${L.leaf} album page${L.leaf > 1 ? "s" : ""}`,
+    L.food && `${L.food} pet food`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+{
+  const G = Game.prototype,
+    drop = G.drop;
+  G.drop = function (e, part, shared) {
+    const P = this.c.pets;
+    if (e.boss) this.learn("boss", e.type);
+    else {
+      this.learn("mob", e.type);
+      if (e.rare) this.learn("mini", e.name);
+      if (own(PETS, e.type) && !e.add) {
+        const k = this.rate("normal"),
+          got = (i, n) => {
+            P.inv[i] += n;
+            this.toast(`+${n} ${PET_ITEMS[i].name}`, "mat");
+            this.changed();
+          };
+        if (chance(Math.min(0.6, 0.07 * k))) got(PETS[e.type].food, 1);
+        if (chance(Math.min(0.6, (e.elite ? 0.2 : 0.025) * k))) got("treat", 1);
+        if (e.rare && chance(0.3)) got("gilt", 1);
+      }
+    }
+    return drop.call(this, e, part, shared);
+  };
+  const xp = G.gainXp;
+  G.gainXp = function (v) {
+    return xp.call(this, v * (1 + ((this.s && this.s.xpb) || 0) / 100));
+  };
+  const start = G.start;
+  G.start = function (...a) {
+    this.petOut = null;
+    this.petAge = 0;
+    this.tripSeen = new Set();
+    start.apply(this, a);
+    this.accSync();
+    this.recalc();
+    this.p.hp = this.s.hp;
+    const n = this.petReady();
+    if (n) this.say("system", "", `${n} pet${n > 1 ? "s are" : " is"} back from an expedition. Open Pets to collect.`);
+  };
+  const hyd = G.hydrated;
+  G.hydrated = function (t) {
+    hyd.call(this, t);
+    if (this.c && this.p) this.accSync();
+  };
+}
+
 /* ---- The wider world: waypoints, Kafra Warp, treasure chests, bounty boards, party summons ---- */
 /* Pages from before the world grew have another map, so this one meets in rooms of its own. */
 const WORLD_ROOM = "_w3";
@@ -26138,6 +26982,9 @@ Object.assign(Game.prototype, {
         nameItem(it);
       }
       this.gain(it);
+    } else if (PET_ITEMS[o.id]) {
+      c.pets.inv[o.id] += 3;
+      this.toast(`+3 ${PET_ITEMS[o.id].name}`, "mat");
     } else {
       const n = o.id === "oridecon" || o.id === "elunium" ? 3 : 1;
       c.mats[o.id] += n;
@@ -26811,6 +27658,7 @@ class View {
       m.rz = lerp(m.pz, m.z, al);
       if (vis(m.rx, m.ry, 90, 120)) add(12, m.ry, m);
     }
+    for (const q of this.petList(px, py, dt)) if (vis(q.x, q.y, 50, 60)) add(13, q.y, q);
     for (const e of g.enemies) {
       e.rx = ix(e);
       e.ry = iy(e);
@@ -26880,6 +27728,7 @@ class View {
       else if (d.t === 12 && o.state !== "dead") sh(o.rx, o.ry, 22, o.rz);
       else if (d.t === 2) sh(o.kx || o.x, o.ky || o.y, 22);
       else if (d.t === 7) sh(o.x, o.y, 11, o.z);
+      else if (d.t === 13) sh(o.x, o.y, 13);
     }
     if (p.state !== "dead") sh(px, py, 22, p.rz);
     c.globalAlpha = 1;
@@ -26979,6 +27828,9 @@ class View {
           break;
         case 11:
           this.gate(c, o);
+          break;
+        case 13:
+          this.petDraw(c, o, base);
           break;
         case 12:
           this.mate(c, o, base);
@@ -29422,6 +30274,57 @@ Object.assign(View.prototype, {
   },
 });
 
+/* ---- Pets on the field. They trail their hero, are drawn from the monsters' own pictures, and cost nothing off screen. ---- */
+Object.assign(View.prototype, {
+  petList(px, py, dt) {
+    const g = this.g,
+      P = this.petPos || (this.petPos = new Map()),
+      L = [],
+      go = (key, t, x, y, face) => {
+        let q = P.get(key);
+        const tx = x - face * 40,
+          ty = y + 12;
+        if (!q || q.t !== t || hyp(q.x - tx, q.y - ty) > 420) {
+          q = { t, x: tx, y: ty, ph: 0, face, mv: 0 };
+          P.set(key, q);
+        }
+        const dx = tx - q.x,
+          dy = ty - q.y,
+          d = hyp(dx, dy);
+        q.mv = d > (q.mv ? 6 : 26) ? 1 : 0;
+        if (q.mv) {
+          const v = Math.min(d, (80 + d * 3.2) * Math.min(0.1, dt));
+          q.x += (dx / d) * v;
+          q.y += (dy / d) * v;
+          q.ph += v * 0.06;
+          if (Math.abs(dx) > 4) q.face = dx > 0 ? 1 : -1;
+        } else q.face = face;
+        q.at = this.time;
+        L.push(q);
+      };
+    const me = petOn(g.c);
+    if (me && g.p.state !== "dead" && !g.buffs.vanish) go("", me.t, px, py, g.p.face || 1);
+    for (const m of g.net.mates) {
+      const o = m.rx !== undefined && m.state !== "dead" && !(m.fl & PF.vanish) && g.profs.get(m.hero);
+      if (o && o.pet && this.vis(m.rx, m.ry, 90, 120)) go(m.id, o.pet.t, m.rx, m.ry, m.face || 1);
+    }
+    if (P.size > L.length + 8) for (const [k, q] of P) if (this.time - q.at > 5) P.delete(k);
+    return L;
+  },
+  petDraw(c, q, base) {
+    const d = ENEMIES[q.t],
+      s = enemyFrame(q.t, q.mv ? ((Math.floor((q.ph / TAU) * 8) % 8) + 8) % 8 : 0),
+      z = Math.min(30 / d.h, 70 / s.w),
+      k = this.k,
+      bob = d.float ? 8 + Math.sin(this.time * 2.4) * 2.5 : 0,
+      br = 1 + Math.sin(this.time * 2.6) * 0.02;
+    c.globalAlpha = 1;
+    c.setTransform(k * z * (q.face < 0 ? -1 : 1), 0, 0, k * z * br, q.x * k + this.ox, (q.y * TILT - bob) * k + this.oy);
+    c.drawImage(s.c, -s.ax, -s.ay, s.w, s.h);
+    base();
+  },
+});
+
 /* ---- things job skills leave in the world: turret, hawk, traps, hallowed ground ---- */
 Object.assign(View.prototype, {
   skillZone(c, z, t, G) {
@@ -29622,6 +30525,32 @@ for (const id in SKILL_ART) {
     g.globalAlpha = 0.28;
     g.fill(p);
     g.globalAlpha = 1;
+    g.stroke(p);
+  };
+}
+/* Pet goods. */
+for (const [id, bg, fg, d] of [
+  ["pet_treat", "#8a5a2c", "#ffe2a8", "M20 22a7 7 0 1 1 10 8l6 6a7 7 0 1 1-2 10 7 7 0 1 1-10-8l-6-6a7 7 0 1 1 2-10z"],
+  [
+    "pet_gilt",
+    "#a87a14",
+    "#fff6c0",
+    "M20 22a7 7 0 1 1 10 8l6 6a7 7 0 1 1-2 10 7 7 0 1 1-10-8l-6-6a7 7 0 1 1 2-10zM46 10l3 7 7 3-7 3-3 7-3-7-7-3 7-3z",
+  ],
+  ["pet_greens", "#3f6a2c", "#d8ffb0", "M32 34a8 8 0 1 1 0-14 8 8 0 1 1 0 14zM32 34a8 8 0 1 1-12 8M32 34a8 8 0 1 0 12 8M32 34v24"],
+  ["pet_meat", "#7a3420", "#ffc8a0", "M14 22c6-10 30-14 36 2 4 14-10 26-24 22-10-2-18-12-12-24zM24 30a7 6 0 1 0 14-2 7 6 0 1 0-14 2z"],
+  ["pet_spark", "#3a4a8a", "#e0ecff", "M32 8l5 17 17 5-17 5-5 17-5-17-17-5 17-5zM50 44l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"],
+  ["pet_leaf", "#7a5a34", "#fff2cc", "M16 10h24l8 8v36H16zM22 22h18v14H22zM22 42h20M22 48h14"],
+]) {
+  ICON_BG[id] = bg;
+  ICONS[id] = (g) => {
+    const p = new Path2D(d);
+    g.fillStyle = fg;
+    g.globalAlpha = 0.35;
+    g.fill(p);
+    g.globalAlpha = 1;
+    g.strokeStyle = fg;
+    g.lineWidth = 3.4;
     g.stroke(p);
   };
 }
@@ -30448,7 +31377,7 @@ const CSS = `
 .g-hud .g-party{position:fixed;left:calc(12px + var(--sl));top:calc(126px + var(--st));width:176px;display:grid;gap:3px;padding:5px 7px!important;border-radius:7px;background:rgba(66,45,32,.62)!important;border:1px solid rgba(214,168,92,.35)!important;pointer-events:auto;text-align:left}.g-party>span{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:0 4px;align-items:center;font-size:13px;line-height:1.15;color:#fff3d8;text-shadow:0 1px 2px #3a2417}.g-party em{font-style:normal;font-weight:800;color:#ffdf9a;min-width:16px}.g-party .g-ji{margin:0;width:13px;height:13px}.g-party b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}.g-party u{text-decoration:none;color:#ffd24a}.g-party i{grid-column:1/5;height:6px;border-radius:3px;background:rgba(30,16,12,.7);overflow:hidden}.g-party i s{display:block;height:100%;background:linear-gradient(#f0705a,#b8382c);transform-origin:left}.g-party small{grid-column:1/5;font-size:12px;color:#e3d1ae}.g-party .away{opacity:.6}.g-party .dead b{color:#ff9a8a}
 .g-pask{position:fixed;z-index:58;left:50%;top:calc(104px + var(--st));transform:translateX(-50%);width:min(380px,calc(100vw - 28px - var(--sl) - var(--sr)));padding:12px 16px;text-align:center;background:linear-gradient(#fffaea,#f3e0b4)!important;color:#3f2a1c;border:2px solid #d9a047!important}.g-pask p{margin:0 0 9px;font-size:16px;color:#3f2a1c}.g-pask .g-btns{justify-content:center}
 .g-news.job{border-color:#c98a1e;background:linear-gradient(90deg,#ffe08a,#fffbe6,#ffe08a);font-size:18px}.g-ban.promo h2{color:#fff0b0;text-shadow:0 2px 0 #7a4a14,0 0 26px #ffb52e,0 0 60px #ff9a1e;font-size:62px}.g-ban.promo p{font-size:20px;color:#fff6dc}
-.g-tb.g-jb{width:48px;height:48px;border-color:rgba(255,214,120,.9)!important}.g-jb.j0{left:-185px;top:-107px}.g-jb.j1{left:-157px;top:-160px}.g-jb.j2{left:-108px;top:-190px}.g-jb.j3{left:-52px;top:-212px}.g-jb.j4{left:-4px;top:-214px}
+.g-tb.g-jb{width:48px;height:48px;border-color:rgba(255,214,120,.9)!important}.g-jb.j0,.g-at.j0{left:-185px;top:-107px}.g-jb.j1,.g-at.j1{left:-157px;top:-160px}.g-jb.j2,.g-at.j2{left:-108px;top:-190px}.g-jb.j3,.g-at.j3{left:-52px;top:-212px}.g-jb.j4,.g-at.j4{left:-4px;top:-214px}
 .gl:not(.touch) .g-actions{max-width:calc(100vw - 20px)}
 @media(max-width:1180px){.gl:not(.touch) .g-slot{width:44px;height:44px}.gl:not(.touch) .g-slot.sm{width:40px;height:40px}.gl:not(.touch) .g-actions{gap:8px;padding:8px 9px}.gl:not(.touch) .g-slots{gap:4px}}
 @media(max-width:760px){.g-hud .g-party{top:calc(326px + var(--st));width:128px}.g-ban.promo h2{font-size:42px}.g-ban.promo p{font-size:17px}.g-pask{top:calc(150px + var(--st))}}
@@ -30473,6 +31402,15 @@ const CSS = `
 @media(max-width:760px){.g-fcols .g-fside{order:-1}.g-prof{grid-template-columns:112px minmax(0,1fr);gap:11px}.g-pface canvas{width:108px;height:122px}.g-peq{grid-template-columns:minmax(0,1fr)}.g-duel{top:calc(152px + var(--st))}.g-chip{padding:7px 8px}.g-chip .g-btn{padding-left:9px;padding-right:9px}}
 @media(max-height:520px){.g-duel{top:calc(44px + var(--st));left:51%;width:220px}.touch .g-chip{bottom:calc(96px + var(--sb));left:44%}.g-anv{height:104px}.g-anvi .it{top:12px}.g-anvi .base{bottom:-4px}.g-fcat{margin:5px 0}}
 @media(prefers-reduced-motion:reduce){.g-anvi.go,.g-anvi.go *{animation-duration:.01s!important}}
+.g-sw{position:relative;display:block;flex:none}.g-at{position:absolute!important;z-index:3;right:-5px;top:-9px;width:40px;height:22px;display:grid!important;place-items:center;background:none!important;border:0!important;padding:0!important;pointer-events:auto;touch-action:manipulation}.g-at i{font:800 10px/14px "Alegreya Sans",sans-serif;letter-spacing:.03em;padding:0 4px;border-radius:7px;color:#f0dfbf;background:rgba(58,38,26,.86);border:1px solid rgba(214,168,92,.55)}.g-at.on i{color:#40260f;background:linear-gradient(#ffe7a4,#e0a23c);border-color:#fff0c4}.g-at.on.boss i{color:#fff4e6;background:linear-gradient(#e0705a,#a8382c);border-color:#ffc8b4}.g-at.t{right:auto;transform:translate(-50%,-50%)}.g-at.jt{margin-top:-27px}
+.g-ac{pointer-events:auto;align-self:center;min-height:34px;padding:3px 10px!important;border-radius:17px!important;border:1px solid var(--gold2)!important;background:rgba(66,45,32,.88)!important;color:#ffe9b8!important;font:800 12px/1.05 "Alegreya Sans",sans-serif!important}.g-ac.t{position:absolute!important;left:-146px;top:50px;transform:translate(-50%,-50%);min-height:32px;font-size:12.5px!important}
+.g-ap{display:flex;flex-wrap:wrap;gap:7px 12px;align-items:center;margin-top:6px}.g-ap label{display:inline-flex;gap:8px;align-items:center;min-height:36px;font-weight:700;cursor:pointer}.g-ap input{width:21px;height:21px;accent-color:#c98a34}.g-ap .g-seg{flex:0 1 270px}.g-ar>img{border-radius:6px;align-self:flex-start}
+.g-tames{display:flex;gap:6px;justify-content:center;margin-top:6px}.g-tame{pointer-events:auto;display:inline-flex!important;align-items:center;gap:5px;min-height:34px;padding:2px 10px 2px 4px!important;border-radius:17px!important;border:1px solid #ffb8c8!important;background:rgba(122,52,70,.92)!important;color:#fff0f2!important;font:700 14px "Alegreya Sans",sans-serif!important}.g-tame{white-space:nowrap}.g-tgt:has(.g-tames){width:min(284px,100%)}.g-tame img{width:26px;height:26px;border-radius:50%;flex:none}.g-tame b{font-size:16px;color:#ffe08a}.g-tame small{opacity:.85}.g-tame.off{filter:saturate(.3);opacity:.8}
+.g-pf{display:block;flex:none;border-radius:8px;background:radial-gradient(#fffbe8,#e9cf95)}.g-pet.on{outline:2px solid #b98334}.g-pet .g-prog{max-width:320px}.g-pet .g-btns{margin-top:7px;align-items:center}.g-pn{display:flex;gap:7px}.g-pn .g-in{min-width:0;flex:1}.g-lnk{text-decoration:underline;font-size:14px;color:#7a4a20;min-height:28px;background:none;border:0}.g-pi{display:flex;flex-wrap:wrap;gap:5px 14px;margin:0 0 11px;font-size:14.5px}.g-pi span{display:inline-flex;gap:5px;align-items:center}.g-pi img{width:24px;height:24px;border-radius:5px}.g-pb{display:flex;gap:9px;align-items:center;margin-top:6px!important}.g-pb small{display:block}
+.g-bkp{margin:12px 0 9px}.g-bz{margin:13px 0 6px;font-size:16px}.g-bks{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:7px}.g-bk{display:flex;gap:9px;align-items:center;min-height:52px;padding:6px 9px;border-radius:6px;background:rgba(255,250,234,.72);border:1px solid rgba(150,104,50,.32)}.g-bk small{display:block;line-height:1.15}.g-bk b{overflow-wrap:anywhere}.g-bk.off{opacity:.62}.g-q{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:8px;background:rgba(150,104,50,.18);font:700 24px Almendra,serif}.g-alb{font-size:14px;margin-top:6px!important}#album .g-li.on{background:#e4efcf}
+@media(max-width:760px){.g-bks{grid-template-columns:repeat(2,minmax(0,1fr))}.g-bk{flex-wrap:wrap;padding:6px}.g-tame span{display:none}.g-hud:has(.g-tames) .g-chat{top:calc(248px + var(--st))!important}.g-top{top:calc(148px + var(--st))}}
+@media(max-width:1700px){.gl:not(.touch):has(.g-sw:nth-child(2)) .g-chat{bottom:calc(112px + var(--sb))}}
+@media(max-height:520px){.g-ac.t{left:-199px;top:28px}.g-at.j0{left:-213px;top:-15px}.g-at.j1{left:-205px;top:-66px}.g-at.j2{left:-185px;top:-114px}.g-at.j3{left:-150px;top:-156px}.g-at.j4{left:-255px;top:-98px}}
 .g-co{justify-content:space-between;gap:8px;margin-top:5px;flex-wrap:wrap}.g-co span{font-size:15px;min-width:0;overflow-wrap:anywhere}
 `;
 
@@ -30488,6 +31426,8 @@ const PATHS = {
     "M12 3v6m0 0l-5 4m5-4l5 4M7 13v4m10-4v4M12 3m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 19m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M17 19m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
   bag: "M5 9h14l1 11H4L5 9zM8.500 9V7a3.500 3.500 0 0 1 7 0v2M9 13h6",
   map: "M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2V6zM9 4v14M15 6v14",
+  pets: "M12 12c3 0 5.500 3 5.500 5.300 0 2.700-3 2.200-5.500 2.200s-5.500.5-5.500-2.200C6.500 15 9 12 12 12zM5.500 9a1.700 2.100 0 1 0 .1 0M18.500 9a1.700 2.100 0 1 0 .1 0M9.300 4.500a1.700 2.200 0 1 0 .1 0M14.700 4.500a1.700 2.200 0 1 0 .1 0",
+  book: "M12 6.500C9.500 4.500 6.500 4 3 4.500v14c3.500-.5 6.500 0 9 2 2.500-2 5.500-2.500 9-2v-14c-3.500-.5-6.500 0-9 2zM12 6.500v14M6 8.500l3 .6M6 12l3 .6M15 9.100l3-.6M15 12.600l3-.6",
   chat: "M4 5h16v11H11l-5 4v-4H4z",
   close: "M6 6l12 12M18 6L6 18",
 };
@@ -31202,6 +32142,8 @@ function RightCol({ g, touch }) {
                 />
               </div>
               <div className="g-row">
+                <IconBtn n="pets" label="Pets" badge={g.petReady()} onClick={() => g.modal("pets")} />
+                <IconBtn n="book" label="Adventure Handbook" onClick={() => g.modal("book")} />
                 <IconBtn n="farm" label="Auto farm" onClick={() => g.modal("farm")} />
                 <IconBtn n="bag" label="Bag" onClick={() => g.modal("bag")} />
                 <IconBtn n="map" label="Map" onClick={() => g.modal("map")} />
@@ -31281,6 +32223,7 @@ function TopFrame({ g }) {
             </span>
           </div>
           {bar}
+          <TameBar g={g} e={foe} />
         </div>
       )}
     </div>
@@ -31349,25 +32292,31 @@ function ActionBar({ g, setTip }) {
   });
   if (!c) return null;
   const A = CLASSES[c.cls].abilities;
-  const slot = (k, icon, key, o = {}) => (
-    <button
-      key={k}
-      ref={bindSlot(r, k)}
-      className={"g-slot" + (o.off ? " off" : "") + (o.ult ? " ult" : "") + (o.sm ? " sm" : "")}
-      aria-label={o.name}
-      onPointerEnter={(e) =>
-        e.pointerType === "mouse" && setTip({ kind: "text", title: o.name, text: o.text, sub: o.sub, x: e.clientX, y: e.clientY })
-      }
-      onPointerLeave={() => setTip(null)}
-      onClick={o.on}
-    >
-      <img src={iconUrl(icon)} alt="" />
-      <i className="cd" />
-      <span className="n" />
-      <kbd>{key}</kbd>
-      <u />
-    </button>
-  );
+  const tag = (id, b) => (
+      <span className="g-sw" key={"w" + id}>
+        {b}
+        {c.level >= ABILITIES[id].lvl && <AutoTag g={g} id={id} />}
+      </span>
+    ),
+    slot = (k, icon, key, o = {}) => (
+      <button
+        key={k}
+        ref={bindSlot(r, k)}
+        className={"g-slot" + (o.off ? " off" : "") + (o.ult ? " ult" : "") + (o.sm ? " sm" : "")}
+        aria-label={o.name}
+        onPointerEnter={(e) =>
+          e.pointerType === "mouse" && setTip({ kind: "text", title: o.name, text: o.text, sub: o.sub, x: e.clientX, y: e.clientY })
+        }
+        onPointerLeave={() => setTip(null)}
+        onClick={o.on}
+      >
+        <img src={iconUrl(icon)} alt="" />
+        <i className="cd" />
+        <span className="n" />
+        <kbd>{key}</kbd>
+        <u />
+      </button>
+    );
   return (
     <div className="g-pan g-actions">
       <div className="g-stam" title="Stamina">
@@ -31377,16 +32326,19 @@ function ActionBar({ g, setTip }) {
         {A.map((a, i) => {
           const b = ABILITIES[a],
             off = c.level < b.lvl;
-          return slot(i, a, i + 1, {
-            off,
-            ult: b.ult,
-            name: b.name,
-            text: b.desc,
-            sub: off ? `Unlocks at level ${b.lvl}` : `${b.cost ? `${b.cost} ${CLASSES[c.cls].res}, ` : ""}${b.cd} sec cooldown`,
-            on: () => {
-              g.input.queue = { i };
-            },
-          });
+          return tag(
+            a,
+            slot(i, a, i + 1, {
+              off,
+              ult: b.ult,
+              name: b.name,
+              text: b.desc,
+              sub: off ? `Unlocks at level ${b.lvl}` : `${b.cost ? `${b.cost} ${CLASSES[c.cls].res}, ` : ""}${b.cd} sec cooldown`,
+              on: () => {
+                g.input.queue = { i };
+              },
+            })
+          );
         })}
       </div>
       {barOf(c).some(Boolean) && (
@@ -31394,14 +32346,17 @@ function ActionBar({ g, setTip }) {
           {barOf(c).map((a, i) => {
             if (!a) return null;
             const b = ABILITIES[a];
-            return slot(i + 6, a, ["7", "8", "9", "0", "-"][i], {
-              name: b.name,
-              text: skillText(SKILLS[a], skillRank(c, a)),
-              sub: `${b.cost ? `${b.cost} ${CLASSES[c.cls].res}, ` : ""}${b.cd} sec cooldown`,
-              on: () => {
-                g.input.queue = { i: i + 6 };
-              },
-            });
+            return tag(
+              a,
+              slot(i + 6, a, ["7", "8", "9", "0", "-"][i], {
+                name: b.name,
+                text: skillText(SKILLS[a], skillRank(c, a)),
+                sub: `${b.cost ? `${b.cost} ${CLASSES[c.cls].res}, ` : ""}${b.cd} sec cooldown`,
+                on: () => {
+                  g.input.queue = { i: i + 6 };
+                },
+              })
+            );
           })}
         </div>
       )}
@@ -31434,6 +32389,11 @@ function ActionBar({ g, setTip }) {
           <kbd>R</kbd>
           <span>Auto</span>
         </button>
+        <button className="g-ac" aria-label="Auto Config" title="Auto Config (U)" onClick={() => g.modal("auto")}>
+          Auto
+          <br />
+          Config
+        </button>
       </div>
       <div className="g-slots">
         <IconBtn n="farm" k="G" label="Auto farm" onClick={() => g.modal("farm")} />
@@ -31448,10 +32408,14 @@ function ActionBar({ g, setTip }) {
         <IconBtn n="party" k="P" label="Party" onClick={() => g.modal("party")} />
         <IconBtn n="bag" k="I" label="Bag" onClick={() => g.modal("bag")} />
         <IconBtn n="map" k="M" label="World Map" onClick={() => g.modal("map")} />
+        <IconBtn n="pets" k="Y" label="Pets" badge={g.petReady()} onClick={() => g.modal("pets")} />
+        <IconBtn n="book" k="B" label="Adventure Handbook" onClick={() => g.modal("book")} />
       </div>
     </div>
   );
 }
+/* Angle, distance and size of the ability buttons, for the tags beside them. */
+const TAG_AT = [null, [149, 96, 58], [110, 96, 58], [71, 97, 58], [162, 158, 54], [138, 158, 58]];
 function TouchPad({ g }) {
   useSignal(g.sig.ver);
   useSignal(g.sig.levels);
@@ -31546,6 +32510,20 @@ function TouchPad({ g }) {
               </button>
             )
         )}
+        {A.map(
+          (id, i) =>
+            i > 0 &&
+            c.level >= ABILITIES[id].lvl && (
+              <AutoTag
+                key={"t" + id}
+                g={g}
+                id={id}
+                cls="t"
+                style={{ ...pos(...TAG_AT[i].slice(0, 2)), marginTop: -TAG_AT[i][2] / 2 - 3 }}
+              />
+            )
+        )}
+        {barOf(c).map((id, i) => id && <AutoTag key={"t" + id} g={g} id={id} cls={"t jt j" + i} />)}
         {tp("q", "hp", "potQ", 114, 158, 48, "Health potion")}
         {tp("e", "en", "potE", 93, 160, 48, "Elixir")}
         <button
@@ -31562,6 +32540,9 @@ function TouchPad({ g }) {
           onContextMenu={(e) => e.preventDefault()}
         >
           <span>Auto</span>
+        </button>
+        <button className="g-ac t" aria-label="Auto Config" onClick={() => g.modal("auto")}>
+          Config
         </button>
       </div>
     </>
@@ -31865,7 +32846,7 @@ function CardArt({ id }) {
   }, [id]);
   return <canvas ref={ref} aria-hidden="true" />;
 }
-const CardFace = ({ id }) => {
+const CardFace = ({ id, g }) => {
   const k = CARDS[id],
     src = cardSrc(id);
   return (
@@ -31882,6 +32863,7 @@ const CardFace = ({ id }) => {
           <li key={t}>{t}</li>
         ))}
       </ul>
+      {g && <AlbumTag g={g} id={id} />}
     </div>
   );
 };
@@ -31916,7 +32898,7 @@ function CardReveal({ g }) {
       </button>
       <div className="in">
         <p className="k">You found a card!</p>
-        <CardFace id={q.id} />
+        <CardFace id={q.id} g={g} />
         <p className="h">
           Fits {CARD_TAGS[CARDS[q.id].tag].slots.map((s) => SLOT_NAME[s].toLowerCase()).join(" or ")}. Set it from your bag, under Cards.
         </p>
@@ -31990,7 +32972,7 @@ function CardsModal({ g }) {
                       {cardName(k)} <span className="g-mut">x{c.cards[k]}</span>
                     </h4>
                     <p className="g-mut">
-                      {CARD_TAGS[CARDS[k].tag].name}. {cardLines(k).join(", ")}
+                      {CARD_TAGS[CARDS[k].tag].name}. {cardLines(k).join(", ")}. {inAlbum(g, k) ? "In your album" : "Not in your album"}
                     </p>
                   </div>
                 </button>
@@ -31998,7 +32980,12 @@ function CardsModal({ g }) {
             </div>
           </div>
           <div>
-            <CardFace id={id} />
+            <CardFace id={id} g={g} />
+            <div className="g-btns" style={{ marginTop: 9 }}>
+              <button className="g-btn sm" onClick={() => g.modal("book")}>
+                Open the Card Album
+              </button>
+            </div>
             <h3 className="g-h" style={{ marginTop: 14 }}>
               Set it into
             </h3>
@@ -32429,7 +33416,13 @@ function FarmModal({ g }) {
             opts={[["any", "Any monster"], ["elite", "Elites only"], ...[...new Set(ZONE_MOBS[o.zone])].map((k) => [k, ENEMIES[k].name])]}
           />
         </div>
-        <Toggle id="farm-skills" on={o.skills} set={set("skills")} label="Use skills" sub="Off: basic attacks only" />
+        <Toggle
+          id="farm-skills"
+          on={o.skills}
+          set={set("skills")}
+          label="Use skills"
+          sub={autoAny(g.c) ? "Casts what you ticked in Auto Config" : "Your hero picks. Tick skills in Auto Config to choose yourself"}
+        />
         <Toggle id="farm-loot" on={o.loot} set={set("loot")} label="Pick up loot" sub="Walks to drops nearby" />
         <Toggle id="farm-pots" on={o.pots} set={set("pots")} label="Drink potions" sub="Uses the potions in your bag" />
         <Toggle
@@ -33837,6 +34830,7 @@ function SkillRow({ g, s, own, need }) {
             )}
           </div>
         )}
+        {own && !s.stat && <AutoPick g={g} id={s.id} />}
       </div>
     </div>
   );
@@ -33862,6 +34856,21 @@ function SkillsModal({ g }) {
         Every job adds skills. Job Lv ups give points to raise them: all ten skills of your line can be mastered by Job Lv 70. Active skills
         sit on the hotbar at 7, 8, 9, 0 and -{g.touch ? ", the smaller outer buttons" : ""}.
       </p>
+      <div className="g-btns">
+        <button className="g-btn sm" onClick={() => g.modal("auto")}>
+          Auto Config
+        </button>
+      </div>
+      <h3 className="g-h" style={{ marginTop: 14 }}>
+        {CLASSES[c.cls].name} abilities
+      </h3>
+      <div className="g-list" id="sk-base">
+        {CLASSES[c.cls].abilities
+          .filter((id) => autoCan(id) && c.level >= ABILITIES[id].lvl)
+          .map((id) => (
+            <AutoRow key={id} g={g} id={id} />
+          ))}
+      </div>
       {tiers.map((t) =>
         (t ? (t <= j && c.line !== 1 ? [0] : t <= j ? [1] : lines) : [0]).map((l) => {
           const name = t ? lineName(c.cls, l, t, c.br) : "Novice",
@@ -34271,6 +35280,746 @@ function PartyAsk({ g }) {
   );
 }
 
+/* ---- auto skills ---- */
+/* The little AUTO tag on a hotbar place. It sits beside the skill button, so tapping it never casts. */
+const AutoTag = ({ g, id, cls = "", style }) => {
+  if (!autoCan(id)) return null;
+  const on = !!g.c.au.on[id],
+    boss = on && !!g.c.au.boss[id] && !AUTO_SELF[id];
+  return (
+    <button
+      className={"g-at " + cls + (on ? " on" : "") + (boss ? " boss" : "")}
+      style={style}
+      data-auto={id}
+      role="switch"
+      aria-checked={on}
+      aria-label={`Auto ${ABILITIES[id].name}${boss ? ", bosses only" : ""}`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.currentTarget.blur();
+        g.autoToggle(id);
+      }}
+    >
+      <i>{boss ? "BOSS" : "AUTO"}</i>
+    </button>
+  );
+};
+const AutoPick = ({ g, id }) => {
+  const au = g.c.au,
+    on = !!au.on[id],
+    self = !!AUTO_SELF[id];
+  return (
+    <div className="g-ap" id={"ap-" + id}>
+      <label>
+        <input type="checkbox" checked={on} onChange={(e) => g.autoToggle(id, e.target.checked)} />
+        {self ? "Auto-Buff" : "Auto-Skill"}
+      </label>
+      {!self && (
+        <Seg
+          label={`Targets for ${ABILITIES[id].name}`}
+          v={au.boss[id] ? "boss" : "all"}
+          set={(v) => g.autoScope(id, v === "boss")}
+          opts={[
+            ["all", "All Mobs"],
+            ["boss", "Boss/MVP Only"],
+          ]}
+        />
+      )}
+    </div>
+  );
+};
+const AutoRow = ({ g, id }) => (
+  <div className="g-li g-ar">
+    <img src={iconUrl(id)} alt="" width="40" height="40" />
+    <div>
+      <h4>
+        {ABILITIES[id].name}{" "}
+        <span className="g-mut">
+          {autoKind(id)}
+          {ABILITIES[id].cost ? `, ${ABILITIES[id].cost} ${CLASSES[g.c.cls].res}` : ""}
+        </span>
+      </h4>
+      <AutoPick g={g} id={id} />
+    </div>
+  </div>
+);
+const barIds = (c) => {
+  const L = [];
+  for (let i = 1; i < 11; i++) {
+    const id = slotId(c, i);
+    if (id) L.push(id);
+  }
+  return L;
+};
+function AutoModal({ g }) {
+  useSignal(g.sig.ver);
+  const c = g.c,
+    au = c.au,
+    res = CLASSES[c.cls].res,
+    L = barIds(c),
+    self = L.filter((id) => AUTO_SELF[id]),
+    atk = L.filter((id) => !AUTO_SELF[id]),
+    any = autoAny(c);
+  return (
+    <Win g={g} title="Auto Config" w={680}>
+      <div className="g-set" id="auto-cfg">
+        <p className="g-mut">
+          Saved for your {CLASSES[c.cls].name}. Works with auto-attack while you stand still, and in auto farm. Nothing here fires at other
+          players.
+        </p>
+        <Toggle
+          id="au-main"
+          on={!!c.auto}
+          set={(v) => g.setAuto(v)}
+          label="Auto-attack"
+          sub={any ? "Also casts what you tick below" : "Basic attacks only, until you tick something below"}
+        />
+        <section>
+          <h3 className="g-h">Auto-Buffs</h3>
+          <div className="g-list">
+            {self.map((id) => (
+              <AutoRow key={id} g={g} id={id} />
+            ))}
+          </div>
+          <p className="g-mut" style={{ marginTop: 6 }}>
+            Buffs are renewed when less than 2 seconds are left. Heals wait for your health to drop.
+          </p>
+        </section>
+        <div>
+          <div className="l">Heal below this health</div>
+          <Range id="au-hp" label="Heal below this health" v={au.hp} min={10} max={95} step={5} set={(v) => g.setAu({ hp: v })} />
+        </div>
+        <div>
+          <div className="l">Drink an Elixir below this {res}</div>
+          <Range
+            id="au-sp"
+            label={`Drink an Elixir below this ${res}`}
+            v={au.sp}
+            min={0}
+            max={80}
+            step={5}
+            set={(v) => g.setAu({ sp: v })}
+          />
+          <p className="g-mut">
+            {au.sp ? `Uses your Elixirs in a fight.${L.includes("secondwind") ? " Second Wind helps too, if ticked." : ""}` : "0% is off"}
+          </p>
+        </div>
+        <section>
+          <h3 className="g-h">Auto-Skills</h3>
+          <div className="g-list">
+            {atk.map((id) => (
+              <AutoRow key={id} g={g} id={id} />
+            ))}
+          </div>
+          <p className="g-mut" style={{ marginTop: 6 }}>
+            Boss/MVP Only holds a skill back until a mini-boss, a zone MVP or a dungeon boss is in reach.
+          </p>
+        </section>
+        <div>
+          <div className="l">Reserve SP ({res})</div>
+          <Range id="au-res" label={`Reserve ${res}`} v={au.res} min={0} max={80} step={5} set={(v) => g.setAu({ res: v })} />
+          <p className="g-mut">
+            {au.res ? `Attack skills always leave ${au.res} ${res} for buffs and heals.` : "Attack skills may use everything."}
+          </p>
+        </div>
+      </div>
+    </Win>
+  );
+}
+
+/* ---- pets ---- */
+function PetFace({ t, size = 64 }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const cv = ref.current,
+      n = size * 2,
+      q = cv.getContext("2d"),
+      s = enemyFrame(t, 0),
+      z = Math.min((n - 14) / s.w, (n - 12) / s.h) * 1.12;
+    cv.width = cv.height = n;
+    q.drawImage(s.c, n / 2 - (s.w * z) / 2, n - 4 - s.h * z, s.w * z, s.h * z);
+  }, [t, size]);
+  return <canvas className="g-pf" ref={ref} style={{ width: size, height: size }} aria-hidden="true" />;
+}
+const PetBadge = ({ pet }) => (
+  <p className="g-pb" id="prof-pet">
+    <PetFace t={pet.t} size={44} />
+    <span>
+      <b>{pet.n || ENEMIES[pet.t].name}</b>
+      {pet.n && <small>{ENEMIES[pet.t].name}</small>}
+      <small>Pet, {PET_MOODS[pet.m].name}</small>
+    </span>
+  </p>
+);
+const AutoFeed = ({ g, id }) => (
+  <Toggle
+    id={id}
+    on={g.c.pets.auto}
+    set={(v) => g.setAutoFeed(v)}
+    label="Auto-Feed"
+    sub="Feeds the pet that is with you from your own food while it is below Cordial"
+  />
+);
+const leftText = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000)),
+    h = Math.floor(s / 3600),
+    m = Math.floor(s / 60) % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+};
+const PetTabs = ({ g, on, set }) => (
+  <div className="g-tabs" role="tablist">
+    {[
+      ["roster", "Roster"],
+      ["trips", g.petReady() ? `Adventures (${g.petReady()})` : "Adventures"],
+      ["cfg", "Pet Settings"],
+    ].map(([k, t]) => (
+      <button key={k} role="tab" aria-selected={on === k} className={on === k ? "on" : ""} onClick={() => set(k)}>
+        {t}
+      </button>
+    ))}
+  </div>
+);
+function PetsModal({ g }) {
+  useSignal(g.sig.ver);
+  const c = g.c,
+    P = c.pets,
+    [tab, setTab] = useState(g.petReady() ? "trips" : "roster"),
+    [ed, setEd] = useState(null),
+    [, tick] = useState(0);
+  useEffect(() => {
+    const i = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(i);
+  }, []);
+  const best = [...ZONE_KEYS].reverse().find((z) => c.level >= ZONES[z].min) || "fields",
+    [z, setZ] = useState(best),
+    [m, setM] = useState(15),
+    free = P.L.filter((q) => P.on !== q.t && !tripOf(c, q.t));
+  const card = (q) => {
+    const f = PETS[q.t].food,
+      on = P.on === q.t,
+      away = tripOf(c, q.t),
+      md = petMood(q),
+      nx = PET_MOODS[moodIx(q) + 1];
+    return (
+      <div key={q.t} className={"g-li g-pet" + (on ? " on" : "")} id={"pet-" + q.t}>
+        <PetFace t={q.t} />
+        <div>
+          {ed && ed.t === q.t ? (
+            <form
+              className="g-pn"
+              onSubmit={(e) => {
+                e.preventDefault();
+                g.namePet(q.t, ed.v);
+                setEd(null);
+              }}
+            >
+              <input
+                id="pet-name"
+                className="g-in"
+                aria-label="Pet name"
+                value={ed.v}
+                maxLength={14}
+                placeholder={ENEMIES[q.t].name}
+                autoComplete="off"
+                autoFocus
+                onChange={(e) => setEd({ t: q.t, v: e.target.value })}
+              />
+              <button className="g-btn sm pri">Save</button>
+            </form>
+          ) : (
+            <h4>
+              {petName(q)}{" "}
+              <span className="g-mut">
+                {q.n ? `${ENEMIES[q.t].name}, ` : ""}
+                {md.name}
+              </span>{" "}
+              <button className="g-lnk" onClick={() => setEd({ t: q.t, v: q.n || "" })}>
+                Rename
+              </button>
+            </h4>
+          )}
+          <div className="g-prog" role="img" aria-label={`Intimacy ${q.i} of 1000`}>
+            <i style={{ width: q.i / 10 + "%" }} />
+          </div>
+          <p className="g-mut">
+            {md.k ? petText(q) : "No bonus yet"}
+            {nx ? `. At ${nx.name}: ${petText(q, nx.k)}` : ""}. Eats {PET_ITEMS[f].name}.
+          </p>
+          <div className="g-btns">
+            {away ? (
+              <span className="g-mut">{Date.now() >= tripEnd(away) ? "Back from an adventure" : `Away in ${ZONES[away.z].name}`}</span>
+            ) : (
+              <button className={"g-btn sm" + (on ? "" : " pri")} onClick={() => g.summon(on ? null : q.t)}>
+                {on ? "Dismiss" : "Summon"}
+              </button>
+            )}
+            <button className="g-btn sm" disabled={!!away || !P.inv[f] || q.i >= 1000} onClick={() => g.feedPet(q.t)}>
+              Feed ({P.inv[f]})
+            </button>
+          </div>
+          {on && (
+            <div style={{ marginTop: 8 }}>
+              <AutoFeed g={g} id="feed-card" />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+  const lootHint = (a) => {
+    const k = PET_TRIPS.find((x) => x.m === a.m).k,
+      lv = (ZONES[a.z].min + ZONES[a.z].max) / 2;
+    return `About ${fmt(Math.round((60 + lv * 11) * k))} Zeny, plus ${a.m >= 60 ? "refine ores, Kafra Coins and album pages" : "a chance of refine ores, Kafra Coins and album pages"}`;
+  };
+  return (
+    <Win
+      g={g}
+      title="Pets"
+      w={740}
+      tabs={<PetTabs g={g} on={tab} set={setTab} />}
+      extra={
+        <b className="g-mut">
+          {P.L.length} of {PET_MAX}
+        </b>
+      }
+    >
+      <p className="g-pi" id="pet-inv">
+        {Object.keys(PET_ITEMS).map((k) => (
+          <span key={k}>
+            <img src={iconUrl("pet_" + k)} alt="" />
+            {PET_ITEMS[k].name} <b>{P.inv[k]}</b>
+          </span>
+        ))}
+      </p>
+      {tab === "roster" && (
+        <>
+          {!P.L.length ? (
+            <p className="g-note" id="pet-none">
+              No pets yet. Pick an ordinary monster as your target: its chance to be tamed shows under its name. Hurt it first for a better
+              chance, then throw a treat. Elites, mini-bosses and MVPs can't be tamed.
+            </p>
+          ) : (
+            <div className="g-list">{[...P.L].sort((a, b) => (P.on === b.t) - (P.on === a.t)).map(card)}</div>
+          )}
+          <div className="g-btns" style={{ marginTop: 12 }}>
+            <button className="g-btn sm" onClick={() => g.modal("petshop")}>
+              Buy treats and food
+            </button>
+          </div>
+        </>
+      )}
+      {tab === "trips" && (
+        <>
+          <p className="g-mut">
+            Send pets that are not with you. They come back by the clock, also while the game is closed. Up to {TRIP_MAX} at once.
+          </p>
+          {P.adv.length > 0 && (
+            <div className="g-list" id="trips" style={{ marginTop: 9 }}>
+              {P.adv.map((a) => {
+                const q = P.L.find((x) => x.t === a.t),
+                  left = tripEnd(a) - Date.now(),
+                  done = left <= 0;
+                return (
+                  <div className="g-li" key={a.t}>
+                    <PetFace t={a.t} size={48} />
+                    <div>
+                      <h4>
+                        {petName(q)} <span className="g-mut">{ZONES[a.z].name}</span>
+                      </h4>
+                      <div className="g-prog">
+                        <i style={{ width: clamp(100 - left / (a.m * 600), 0, 100) + "%" }} />
+                      </div>
+                      <p className="g-mut">{done ? "Back with what it found" : `${leftText(left)} left`}</p>
+                    </div>
+                    {done ? (
+                      <button className="g-btn sm pri" onClick={() => g.claimPet(a.t)}>
+                        Claim
+                      </button>
+                    ) : (
+                      <button className="g-btn sm" onClick={() => g.callPet(a.t)}>
+                        Call back
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <h3 className="g-h" style={{ marginTop: 14 }}>
+            New adventure
+          </h3>
+          <div className="g-set">
+            <Pick
+              id="trip-zone"
+              label="Where"
+              v={z}
+              set={setZ}
+              opts={ZONE_KEYS.filter((k) => c.level >= ZONES[k].min).map((k) => [
+                k,
+                `${ZONES[k].name}, Lv. ${ZONES[k].min}-${ZONES[k].max}`,
+              ])}
+            />
+            <Seg label="How long" v={m} set={setM} opts={PET_TRIPS.map((x) => [x.m, x.name])} />
+            <p className="g-mut">{lootHint({ z, m })}. A fonder pet brings more.</p>
+          </div>
+          {free.length ? (
+            <div className="g-list" id="trip-free" style={{ marginTop: 9 }}>
+              {free.map((q) => (
+                <div className="g-li" key={q.t}>
+                  <PetFace t={q.t} size={48} />
+                  <div>
+                    <h4>{petName(q)}</h4>
+                    <p className="g-mut">{petMood(q).name}</p>
+                  </div>
+                  <button className="g-btn sm pri" disabled={P.adv.length >= TRIP_MAX} onClick={() => g.sendPet(q.t, z, m)}>
+                    Send
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="g-note" style={{ marginTop: 9 }}>
+              {P.L.length ? "No pet is free. The one with you stays with you: dismiss it to send it." : "Tame a monster first."}
+            </p>
+          )}
+        </>
+      )}
+      {tab === "cfg" && (
+        <div className="g-set" id="pet-cfg">
+          <AutoFeed g={g} id="feed-cfg" />
+          <p className="g-mut">
+            One portion every {PET_AUTO_CD} seconds at most, and it stops at Cordial, so Loyal is up to you. If the food runs out you are
+            told once.
+          </p>
+          <div className="g-stats">
+            {PET_MOODS.map((q) => (
+              <div key={q.name}>
+                <span>
+                  {q.name}, {q.at}+
+                </span>
+                <b>{q.k ? `${q.k * 100}% bonus` : "No bonus"}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Win>
+  );
+}
+const PetGoods = ({ g }) => {
+  const P = g.c.pets,
+    row = (k, t) => (
+      <div className="g-li pot" key={k}>
+        <div style={{ width: 44, flex: "none" }}>
+          <img src={iconUrl("pet_" + k)} alt="" width="44" height="44" />
+        </div>
+        <div>
+          <h4>
+            {PET_ITEMS[k].name} <span className="g-mut">({P.inv[k]})</span>
+          </h4>
+          <p className="g-mut">{t}</p>
+        </div>
+        <div className="g-btns" style={{ flex: "none", justifyContent: "flex-end" }}>
+          <button className="g-btn sm" onClick={() => g.buyPet(k)}>
+            {fmt(g.petPrice(k))}z
+          </button>
+          <button className="g-btn sm" onClick={() => g.buyPet(k, 5)}>
+            5 for {fmt(g.petPrice(k) * 5)}z
+          </button>
+        </div>
+      </div>
+    ),
+    eat = (f) => {
+      const L = Object.keys(PETS)
+        .filter((t) => PETS[t].food === f)
+        .map((t) => ENEMIES[t].name);
+      return `For ${L.slice(0, 3).join(", ")} and ${L.length - 3} more.`;
+    };
+  return (
+    <div className="g-list" id="pet-goods">
+      {row("treat", "Throw it at a monster to tame it.")}
+      {PET_FOODS.map((f) => row(f, eat(f)))}
+      <p className="g-mut">Gilded Treats double the chance. Any Bounty Board trades them for Kafra Coins.</p>
+    </div>
+  );
+};
+const PetShop = ({ g }) => {
+  useSignal(g.sig.ver);
+  return (
+    <Win g={g} title="Treats and food" w={640} extra={<Wallet c={g.c} mats={false} />}>
+      <PetGoods g={g} />
+      <div className="g-btns" style={{ marginTop: 12 }}>
+        <button className="g-btn" onClick={() => g.modal("pets")}>
+          Back to pets
+        </button>
+      </div>
+    </Win>
+  );
+};
+/* Under the target's name: what a treat would do right now. */
+function TameBar({ g, e }) {
+  useSignal(g.sig.ver);
+  const r = useRef({});
+  useHud(g, () => {
+    for (const k of ["treat", "gilt"]) {
+      const el = r.current[k],
+        q = el && g.target(),
+        o = q && g.tameOdds(q, k);
+      if (el && o) {
+        const t = Math.round(o * 100) + "%";
+        if (el.textContent !== t) el.textContent = t;
+      }
+    }
+  });
+  if (!g.c || !e || g.tameOdds(e) === null) return null;
+  const P = g.c.pets;
+  if (P.L.some((q) => q.t === e.type)) return null;
+  const b = (k) => (
+    <button
+      key={k}
+      className={"g-tame" + (P.inv[k] ? "" : " off")}
+      data-tame={k}
+      aria-label={`Tame with a ${PET_ITEMS[k].name}`}
+      onPointerDown={(x) => x.stopPropagation()}
+      onClick={(x) => {
+        x.currentTarget.blur();
+        g.tame(k);
+      }}
+    >
+      <img src={iconUrl("pet_" + k)} alt="" />
+      <span>{k === "gilt" ? "Gilded" : "Tame"}</span>{" "}
+      <b
+        ref={(x) => {
+          r.current[k] = x;
+        }}
+      >
+        {Math.round(g.tameOdds(e, k) * 100)}%
+      </b>{" "}
+      <small>x{P.inv[k]}</small>
+    </button>
+  );
+  return (
+    <div className="g-tames">
+      {b("treat")}
+      {P.inv.gilt > 0 && b("gilt")}
+    </div>
+  );
+}
+
+/* ---- the handbook ---- */
+const inAlbum = (g, id) => !!(g.saves.data.acc && g.saves.data.acc.card[id]);
+const AlbumTag = ({ g, id }) => (
+  <p className="g-alb">
+    <b className={inAlbum(g, id) ? "g-up" : "g-mut"}>{inAlbum(g, id) ? "In your album" : "Not in your album"}</b>{" "}
+    <span className="g-mut">{giveText(albumGive(id))}</span>
+  </p>
+);
+function BookModal({ g }) {
+  useSignal(g.sig.ver);
+  const c = g.c,
+    A = g.saves.data.acc,
+    [tab, setTab] = useState("mob"),
+    [ask, setAsk] = useState(null),
+    sum = accGive(A);
+  const prog = (s) => {
+      const q = ACC_SETS.find((x) => x.id === s),
+        n = accHave(A, s),
+        of = ACC_KEYS[s].length;
+      return (
+        <div className="g-bkp" key={s}>
+          <h3 className="g-h">
+            {q.name}{" "}
+            <span className="g-mut">
+              {n} of {of}
+            </span>
+          </h3>
+          <div className="g-prog">
+            <i style={{ width: (n / of) * 100 + "%" }} />
+          </div>
+          <p className={n >= of ? "g-up" : "g-mut"}>
+            {n >= of ? "Complete: " : "When complete: "}
+            {q.text}
+          </p>
+        </div>
+      );
+    },
+    cell = (k, on, name, sub, face) => (
+      <div key={k} className={"g-bk" + (on ? "" : " off")}>
+        {face}
+        <div>
+          <b>{on ? name : "???"}</b>
+          <small>{sub}</small>
+        </div>
+      </div>
+    );
+  const place = (z) => `${ZONES[z].name}, Lv. ${ZONES[z].min}-${ZONES[z].max}`;
+  return (
+    <Win
+      g={g}
+      title="Adventure Handbook"
+      w={820}
+      tabs={
+        <div className="g-tabs" role="tablist">
+          {[
+            ["mob", "Monsters"],
+            ["boss", "MVPs"],
+            ["wp", "Waypoints"],
+            ["mc", "Chests"],
+            ["card", "Card Album"],
+          ].map(([k, t]) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={tab === k}
+              className={tab === k ? "on" : ""}
+              onClick={(e) => {
+                const b = e.currentTarget.closest(".g-win").querySelector(".g-body");
+                if (b) b.scrollTop = 0;
+                setTab(k);
+                setAsk(null);
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <p className="g-mut" id="book-sum">
+        One book for all your heroes. So far it gives {Object.keys(sum).length ? giveText(sum) : "nothing yet"}.
+      </p>
+      {tab === "mob" && (
+        <>
+          {prog("mob")}
+          {ZONE_KEYS.map((z) => (
+            <section key={z}>
+              <h4 className="g-bz">{place(z)}</h4>
+              <div className="g-bks">
+                {[...new Set(ZONE_MOBS[z])].map((k) =>
+                  cell(
+                    k,
+                    A.mob[k],
+                    ENEMIES[k].name,
+                    A.mob[k]
+                      ? `${ELEMENTS[elOf({ def: ENEMIES[k] })].name}${c.pets.L.some((q) => q.t === k) ? ", your pet" : ", can be tamed"}`
+                      : "Not met yet",
+                    A.mob[k] ? <PetFace t={k} size={46} /> : <i className="g-q">?</i>
+                  )
+                )}
+              </div>
+            </section>
+          ))}
+        </>
+      )}
+      {tab === "boss" && (
+        <>
+          {prog("mini")}
+          <div className="g-bks">
+            {ZONE_KEYS.flatMap((z) =>
+              RARES[z].map(([n, t]) =>
+                cell(n, A.mini[n], n, ZONES[z].name, A.mini[n] ? <PetFace t={t} size={46} /> : <i className="g-q">?</i>)
+              )
+            )}
+          </div>
+          {prog("boss")}
+          <div className="g-bks">
+            {ACC_KEYS.boss.map((k) => {
+              const d = DUNGEONS.find((x) => x.boss === k),
+                v = MVP_DUNGEONS.find((x) => x.id === k),
+                z = ZONE_KEYS.find((q) => ZONE_BOSS[q] === k);
+              return cell(
+                k,
+                A.boss[k],
+                BOSSES[k].name.split(",")[0],
+                z ? `MVP, ${ZONES[z].name}` : d ? `Boss, ${d.name}` : v ? `MVP, ${v.name}` : "Mythic rifts",
+                null
+              );
+            })}
+          </div>
+        </>
+      )}
+      {tab === "wp" && (
+        <>
+          {prog("wp")}
+          <div className="g-bks">
+            {ZONE_KEYS.flatMap((z) =>
+              [z, z + "2"].map((k) => cell(k, A.wp[k], ZONES[z].name, /2$/.test(k) ? "Far waypoint" : "Goddess Statue", null))
+            )}
+          </div>
+        </>
+      )}
+      {tab === "mc" && (
+        <>
+          {prog("mc")}
+          <div className="g-list">
+            {ZONE_KEYS.map((z) => {
+              const n = Array.from({ length: CHESTS }, (_, i) => A.mc[z + "." + i]).filter(Boolean).length;
+              return (
+                <div className="g-li" key={z}>
+                  <div>
+                    <h4>{ZONES[z].name}</h4>
+                    <div className="g-prog">
+                      <i style={{ width: (n / CHESTS) * 100 + "%" }} />
+                    </div>
+                  </div>
+                  <b>
+                    {n}/{CHESTS}
+                  </b>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {tab === "card" && (
+        <>
+          {prog("card")}
+          <p className="g-mut">
+            Registering uses up one card and gives its bonus to every hero for good. {ALBUM_PAGES} album pages can stand in for a card you
+            are missing, but not for MVP or boss cards. You have {c.pets.inv.leaf}.
+          </p>
+          <div className="g-list" id="album">
+            {ACC_KEYS.card.map((k) => {
+              const on = A.card[k],
+                n = (c.cards && c.cards[k]) || 0,
+                pg = !on && !n && !cardMvp(k) && c.pets.inv.leaf >= ALBUM_PAGES;
+              return (
+                <div key={k} className={"g-li" + (on ? " on" : "")} id={"alb-" + k}>
+                  <div>
+                    <h4>
+                      {cardName(k)} {n > 0 && <span className="g-mut">x{n}</span>}
+                    </h4>
+                    <p className="g-mut">{giveText(albumGive(k))}</p>
+                  </div>
+                  {on ? (
+                    <b className="g-up">Registered</b>
+                  ) : n || pg ? (
+                    <button
+                      className={"g-btn sm" + (ask === k ? " pri" : "")}
+                      onClick={() => {
+                        if (ask === k) {
+                          g.register(k, !n);
+                          setAsk(null);
+                        } else setAsk(k);
+                      }}
+                    >
+                      {ask === k ? (n === 1 ? "Use your only one?" : "Confirm") : n ? "Register" : `Use ${ALBUM_PAGES} pages`}
+                    </button>
+                  ) : (
+                    <span className="g-mut">Not found</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </Win>
+  );
+}
+
 /* ---- chip over a tapped player, duel banner, profiles, the Job Master ---- */
 function MateChip({ g }) {
   const q = useSignal(g.sig.chip);
@@ -34450,6 +36199,7 @@ function ProfileModal({ g }) {
           <p>
             Base Lv <b>{o.level}</b> / Job Lv <b>{o.jl === null || o.jl === undefined ? "?" : o.jl}</b>
           </p>
+          {o.pet && !o.hid && <PetBadge pet={o.pet} />}
           {o.st && (
             <div className="g-stats" id="prof-stats" style={{ marginTop: 8 }}>
               {STAT_PUB.map((k, i) => (
@@ -34566,7 +36316,7 @@ const ShowEq = ({ g }) => (
     k="showEq"
     id="show-eq"
     label="Show Equipment to Others"
-    sub="Off: others see your name, class and levels, but not your gear or stats. The GM still can"
+    sub="Off: others see your name, class and levels, but not your gear, stats or pet. The GM still can"
   />
 );
 const JobsModal = ({ g }) => {
@@ -35196,6 +36946,7 @@ function ItemBtn({ it, on, onClick, setTip, c, empty, arrow, off }) {
   );
 }
 function ItemCard({ it, c, compare = true }) {
+  const alb = (k) => (c.al && c.al.card && c.al.card[k] ? "In your album" : "Not in your album");
   const q = rarOf(it),
     base = baseStats(it),
     worn = c.gear[it.slot] && c.gear[it.slot].id === it.id,
@@ -35240,7 +36991,7 @@ function ItemCard({ it, c, compare = true }) {
       {it.uniq && <p className="q">{UNIQUES[it.uniq].text}</p>}
       {(it.cards || []).map((k, i) => (
         <p key={i} className="k">
-          <b>{cardName(k)}.</b> {cardLines(k).join(", ")}
+          <b>{cardName(k)}.</b> {cardLines(k).join(", ")}. <span className="g-mut">{alb(k)}</span>
         </p>
       ))}
       {it.cards && freeSockets(it) > 0 && <p className="k">{freeSockets(it)} empty socket</p>}
@@ -35811,6 +37562,10 @@ function ShopModal({ g, setTip }) {
         {stone("hd", "Optional. A failed refine can't break the item.")}
         {stone("scroll", "Mends one broken item at Brannoc's forge.")}
       </div>
+      <h3 className="g-h" style={{ marginTop: 16 }}>
+        Pet treats and food
+      </h3>
+      <PetGoods g={g} />
       <h3 className="g-h" style={{ marginTop: 16 }}>
         Gear for a {CLASSES[c.cls].name}
       </h3>
@@ -36625,6 +38380,10 @@ function SettingsModal({ g }) {
               ["Interact", "F"],
               ["Auto-attack", "R"],
               ["Auto farm", "G"],
+              ["Auto Config", "U"],
+              ["Tame target", "T"],
+              ["Pets", "Y"],
+              ["Handbook", "B"],
               ["Health potion", "Q"],
               ["Elixir", "E"],
               ["Character", "C"],
@@ -36703,6 +38462,10 @@ const MODALS = {
   dungeons: DungeonModal,
   profile: ProfileModal,
   jobs: JobsModal,
+  auto: AutoModal,
+  pets: PetsModal,
+  petshop: PetShop,
+  book: BookModal,
 };
 function Modals({ g, setTip }) {
   const m = useSignal(g.sig.modal),

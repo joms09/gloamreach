@@ -25,6 +25,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `test/autocard.js` | Checks Auto-Transfer Cards, taking cards out by hand, old saves, reloads and phone layout. Needs the same helper files. |
 | `test/world.js` | Checks Lv 100 and Job Lv 70, job gates, the aura, treasure chests, World Map and Kafra Warp, party summon, bounty boards, dungeons on Normal and Hard, saves and reloads. Needs the same helper files. |
 | `test/social.js` | Checks every job quest from tap to promotion, duels, player profiles and privacy, the refine button and its sounds, saves and reloads. Needs the same helper files. |
+| `test/pets.js` | Auto-Skills and Auto-Buffs, taming, pets and Auto-Feed, the Adventure Handbook, pet adventures, old saves |
 
 ## How multiplayer works
 
