@@ -20,6 +20,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `test/cloudtab.js` | Checks that players never see the project settings. Needs the same helper files. |
 | `test/farm.js` | Checks the auto farm that every player can use. Needs the same helper files. |
 | `test/live.js` | Checks that the game never pauses for windows, hidden tabs or lost focus. Needs the same helper files. |
+| `test/gear.js` | Checks refine transfer, salvage by rarity, item locks, phone layout and reloads. Needs the same helper files. |
 
 ## How multiplayer works
 

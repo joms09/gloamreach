@@ -1593,9 +1593,11 @@ const STONE_PRICE = { oridecon: 60, elunium: 60, enriched: 300, hd: 600, scroll:
 const repairFee = (it) => Math.round(40 * (1 + it.ilvl * 0.32) * (1 + it.rar * 0.45) * (1 + (it.up || 0) * 0.3)),
   repairStones = (it) => 3 + Math.floor((it.up || 0) / 3);
 const fixBroken = (it) => {
-  if (!it || it.broken === true || it.broken === undefined) return it;
+  if (!it) return it;
+  const bad = ["broken", "locked"].filter((k) => it[k] !== undefined && it[k] !== true);
+  if (!bad.length) return it;
   const o = { ...it };
-  delete o.broken;
+  for (const k of bad) delete o[k];
   return o;
 };
 const reforgeCost = (it) => ({
@@ -16594,7 +16596,7 @@ Object.assign(Game.prototype, {
       o = 0,
       n = 0;
     c.bag = c.bag.filter((it) => {
-      if (!ids.includes(it.id)) return true;
+      if (!ids.includes(it.id) || it.locked) return true;
       const y = salvageYield(it);
       e += y.essence;
       o += y.ore;
@@ -16612,7 +16614,7 @@ Object.assign(Game.prototype, {
     let g = 0,
       n = 0;
     c.bag = c.bag.filter((it) => {
-      if (!ids.includes(it.id)) return true;
+      if (!ids.includes(it.id) || it.locked) return true;
       g += itemValue(it);
       n++;
       return false;
@@ -16669,7 +16671,9 @@ Object.assign(Game.prototype, {
   },
   /* The least valuable spare copy: same kind of gear, same base, not broken, not worn. */
   repairDup(it) {
-    const L = this.c.bag.filter((x) => x.id !== it.id && !x.broken && x.slot === it.slot && x.cls === it.cls && x.base === it.base),
+    const L = this.c.bag.filter(
+        (x) => x.id !== it.id && !x.broken && !x.locked && x.slot === it.slot && x.cls === it.cls && x.base === it.base
+      ),
       w = (x) => (x.cards ? x.cards.length * 1e7 : 0) + (x.up || 0) * 1e5 + x.rar * 1e3 + x.ilvl;
     return L.sort((a, b) => w(a) - w(b))[0] || null;
   },
@@ -19239,7 +19243,7 @@ Object.assign(Game.prototype, {
     }
     if (F.tidy && this.c.bag.length >= BAG_SIZE - 4) {
       const c = this.c,
-        L = c.bag.filter((x) => x.rar <= 1 && !x.cards && !x.broken && !(x.up > 0) && !betterThanWorn(c, x)).map((x) => x.id);
+        L = c.bag.filter((x) => x.rar <= 1 && !x.locked && !x.cards && !x.broken && !(x.up > 0) && !betterThanWorn(c, x)).map((x) => x.id);
       if (L.length) this.salvage(L);
     }
     this.changed();
@@ -19457,6 +19461,100 @@ Object.assign(Game.prototype, {
     return drop.call(this, e);
   };
 }
+
+/* ---- Moving a refine level between items, and salvaging by rarity ---- */
+const gearTag = (it) => Object.keys(CARD_TAGS).find((k) => CARD_TAGS[k].slots.includes(it.slot));
+/* Grows with the level moved, and with how good the item receiving it is. */
+const transferFee = (src, dst) => Math.round(40 * (1 + dst.ilvl * 0.32) * (1 + dst.rar * 0.45) * Math.pow(src.up || 0, 1.35));
+/* Why an item can't be used here, or "" if it can. */
+const srcBlock = (it) => (it.broken ? "Broken" : !(it.up > 0) ? "+0" : it.locked ? "Locked" : "");
+const dstBlock = (it, src) =>
+  !src
+    ? ""
+    : it.id === src.id
+      ? "Source"
+      : it.broken
+        ? "Broken"
+        : gearTag(it) !== gearTag(src)
+          ? `Not ${CARD_TAGS[gearTag(src)].name.toLowerCase()}`
+          : (it.up || 0) >= src.up
+            ? `Already +${it.up}`
+            : "";
+const SALVAGE_RAR = [0, 1, 2, 3],
+  SALVAGE_WHY = {
+    rarity: "other rarity",
+    broken: "broken",
+    locked: "locked",
+    cards: "with cards",
+    refined: "refined",
+    better: "better than yours",
+    kept: "left out by you",
+  };
+/* What a batch salvage would do with one bag item: "" means it goes. Worn gear is never in the bag, so it is never here. */
+const salvageBlock = (c, it, o) =>
+  it.locked
+    ? "locked"
+    : it.broken
+      ? "broken"
+      : it.cards && it.cards.length
+        ? "cards"
+        : !o.rar.includes(it.rar) || !SALVAGE_RAR.includes(it.rar)
+          ? "rarity"
+          : o.refined && it.up > 0
+            ? "refined"
+            : o.better && betterThanWorn(c, it)
+              ? "better"
+              : o.skip && o.skip.includes(it.id)
+                ? "kept"
+                : "";
+const salvageSum = (L) =>
+  L.reduce(
+    (a, it) => {
+      const y = salvageYield(it);
+      a.essence += y.essence;
+      a.ore += y.ore;
+      return a;
+    },
+    { essence: 0, ore: 0 }
+  );
+Object.assign(Game.prototype, {
+  setLock(id, on) {
+    const it = this.findItem(id);
+    if (!it) return;
+    const o = { ...it };
+    if (on) o.locked = true;
+    else delete o.locked;
+    this.replaceItem(o);
+    this.act("click");
+  },
+  /* Moves the whole level: the source ends at +0, the target ends at the source's level. Cards stay where they are. */
+  transferRefine(from, to) {
+    const a = this.findItem(from),
+      b = this.findItem(to);
+    if (!a || !b || srcBlock(a) || dstBlock(b, a)) {
+      this.snd.play("deny");
+      return null;
+    }
+    if (!this.pay({ gold: transferFee(a, b) })) return null;
+    const up = a.up;
+    this.replaceItem({ ...a, up: 0 });
+    this.replaceItem({ ...b, up });
+    this.toast(`${b.name} is now +${up}`, "quest");
+    this.act("forge", true);
+    return { up, from: a.name, to: b.name };
+  },
+  /* Only takes what was shown and is still allowed when it is confirmed. */
+  salvageBatch(ids, o) {
+    const L = this.c.bag.filter((it) => ids.includes(it.id) && !salvageBlock(this.c, it, o));
+    if (!L.length) {
+      this.snd.play("deny");
+      return 0;
+    }
+    this.salvage(L.map((x) => x.id));
+    this.persist(true);
+    return L.length;
+  },
+});
 
 /* ---- GM: live tools shared with the shard ----
    The passphrase never leaves the GM's device. It proves itself against a salted hash, and it also derives a signing key.
@@ -24431,11 +24529,17 @@ const CSS = `
 .g-cat{max-height:210px;border:1px solid var(--ln);border-radius:7px;background:#fffaf0}.g-cat button{display:block;width:100%;text-align:left;padding:7px 11px;border-bottom:1px solid rgba(150,104,50,.18);touch-action:pan-y}.g-cat button.on{background:#fbe0a2}.g-cat small{display:block;color:var(--mut);font-size:13px}
 @media(max-height:520px){.touch .g-rate{display:none}}
 .g-job.farm{background:linear-gradient(#ffe39a,#e8b04e)!important;color:#40260f!important;border-color:#fff0c4!important;box-shadow:0 0 10px rgba(255,214,120,.95)}
+/* transfer and salvage */
+.g-it .lk{position:absolute;right:2px;top:2px;width:17px;height:17px;display:grid;place-items:center;border-radius:50%;background:#5a3420;color:#ffe2a0}.g-it .lk svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.6}
+.g-pk{grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:8px 6px}.g-pk>div{min-width:0;text-align:center}.g-pk>div>small{display:block;font-size:12px;line-height:1.15;font-weight:700;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}.g-pk .off .g-it{opacity:.38;filter:grayscale(.6)}.g-pk .go>small{color:#a8322a}
+.g-trs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.g-tr{padding:10px 12px}.g-tr h4{margin:0;font-size:16.5px;line-height:1.15}.g-tr .big{font-size:20px;margin:3px 0}
+.g-ask{position:fixed;inset:0;z-index:30;display:grid;place-items:center;padding:calc(12px + var(--st)) calc(14px + var(--sr)) calc(12px + var(--sb)) calc(14px + var(--sl));background:rgba(50,30,24,.6)}.g-ask .g-pan{width:min(400px,100%);max-height:100%;overflow-y:auto;padding:16px 18px;color:#3f2a1c;background:linear-gradient(#fffaea,#f3e0b4)!important;opacity:1}
 `;
 
 /* ---- small shared pieces ---- */
 const PATHS = {
   gear: "M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zM19.4 13.5l1.7 1.3-1.9 3.3-2-.8a7.6 7.6 0 0 1-2.1 1.2l-.3 2.1h-3.7l-.3-2.1a7.6 7.6 0 0 1-2.1-1.2l-2 .8-1.9-3.3 1.7-1.3a7.4 7.4 0 0 1 0-2.9L4.8 9.3 6.700 6l2 .8a7.600 7.600 0 0 1 2.100-1.200l.3-2.100h3.700l.3 2.100a7.600 7.600 0 0 1 2.100 1.200l2-.8 1.900 3.300-1.700 1.300a7.400 7.400 0 0 1 0 2.900z",
+  lock: "M6.500 11h11v9h-11zM8.500 11V8a3.500 3.500 0 0 1 7 0v3",
   farm: "M12 2.500v4.500M12 17v4.500M2.500 12h4.500M17 12h4.500M12 12m-6.500 0a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0M12 12m-1.500 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0",
   char: "M12 4a3.6 3.6 0 1 1 0 7.200A3.600 3.600 0 0 1 12 4zM4.800 20c.7-4.300 3.400-6.300 7.200-6.300s6.500 2 7.200 6.300",
   talents:
@@ -26255,6 +26359,292 @@ function FarmModal({ g }) {
   );
 }
 
+/* ---- refine transfer, salvage by rarity, item locks ---- */
+const LockBtn = ({ g, it }) => (
+  <button className="g-btn sm" aria-pressed={!!it.locked} onClick={() => g.setLock(it.id, !it.locked)}>
+    {it.locked ? "Unlock" : "Lock"}
+  </button>
+);
+/* A row of items where each one that can't be used says why. */
+function PickRow({ items, why, on, pick, c }) {
+  return (
+    <div className="g-grid g-pk">
+      {items.map((x) => {
+        const w = why(x);
+        return (
+          <div key={x.id} className={w ? "off" : ""}>
+            <ItemBtn it={x} on={on === x.id} off={!!w} onClick={w ? undefined : () => pick(x.id)} />
+            <small>{w || (c.gear[x.slot] && c.gear[x.slot].id === x.id ? "Worn" : `[${sockets(x)}]`)}</small>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+function TransferPanel({ g }) {
+  const c = g.c,
+    all = [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...[...c.bag].sort((a, b) => (b.up || 0) - (a.up || 0) || b.rar - a.rar)],
+    [a, setA] = useState(null),
+    [b, setB] = useState(null),
+    [ask, setAsk] = useState(false),
+    [done, setDone] = useState(null),
+    src = all.find((x) => x.id === a && !srcBlock(x)) || null,
+    dst = (src && all.find((x) => x.id === b && !dstBlock(x, src))) || null,
+    fee = src && dst ? transferFee(src, dst) : 0,
+    any = all.some((x) => !srcBlock(x));
+  useEffect(() => {
+    setAsk(false);
+  }, [a, b]);
+  const side = (it, up, t) => {
+    const n = { ...it, up },
+      k0 = baseStats(it),
+      k1 = baseStats(n);
+    return (
+      <div className="g-pan g-tr">
+        <small>{t}</small>
+        <h4 style={{ color: inkOf(rarOf(it).color) }}>
+          {it.name} [{sockets(it)}]
+        </h4>
+        <p className="big">
+          <b>+{it.up || 0}</b> to <b className={up > (it.up || 0) ? "g-up" : "g-dn"}>+{up}</b>
+        </p>
+        {Object.keys(k0).map((k) => (
+          <p key={k}>
+            {STAT_NAME[k]} {statText(k, k0[k])} to {statText(k, k1[k])}
+          </p>
+        ))}
+        <p className="g-mut">{it.cards ? `Keeps ${it.cards.map(cardName).join(" and ")}` : "No cards in it"}</p>
+      </div>
+    );
+  };
+  return (
+    <div id="transfer" className="g-set">
+      <p className="g-mut">
+        Moves the whole refine level from one item to another of the same kind. It always works, and the first item goes back to +0.
+      </p>
+      {done && (
+        <div className="g-note ok" role="status">
+          {done}
+        </div>
+      )}
+      <div>
+        <h3 className="g-h">1. Take the refine from</h3>
+        {any ? (
+          <PickRow
+            items={all}
+            c={c}
+            on={src && src.id}
+            why={srcBlock}
+            pick={(id) => {
+              setA(id);
+              setB(null);
+              setDone(null);
+            }}
+          />
+        ) : (
+          <p className="g-mut">You have nothing refined to +1 or higher that can be used.</p>
+        )}
+      </div>
+      {src && (
+        <div>
+          <h3 className="g-h">2. Put +{src.up} on</h3>
+          {all.some((x) => !dstBlock(x, src)) ? (
+            <PickRow items={all} c={c} on={dst && dst.id} why={(x) => dstBlock(x, src)} pick={setB} />
+          ) : (
+            <p className="g-mut">
+              You have no other {CARD_TAGS[gearTag(src)].name.toLowerCase()} below +{src.up}.
+            </p>
+          )}
+        </div>
+      )}
+      {src && dst && (
+        <>
+          <div className="g-trs">
+            {side(src, 0, "From")}
+            {side(dst, src.up, "To")}
+          </div>
+          <div className="g-btns" style={{ alignItems: "center" }}>
+            <button
+              id="transfer-go"
+              className={"g-btn " + (ask ? "bad" : "pri")}
+              disabled={c.gold < fee}
+              onClick={() => {
+                if (!ask) {
+                  setAsk(true);
+                  return;
+                }
+                const r = g.transferRefine(src.id, dst.id);
+                setAsk(false);
+                if (r) {
+                  setDone(`${r.to} is now +${r.up}. ${r.from} is back to +0.`);
+                  setA(null);
+                  setB(null);
+                }
+              }}
+            >
+              {ask ? `Confirm: ${src.name} drops to +0` : `Transfer +${src.up}`}
+            </button>
+            {ask && (
+              <button className="g-btn sm" onClick={() => setAsk(false)}>
+                Cancel
+              </button>
+            )}
+            <Cost cost={{ gold: fee }} c={c} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+function SalvagePanel({ g }) {
+  const c = g.c,
+    [rar, setRar] = useState([0, 1]),
+    [refined, setRef] = useState(true),
+    [better, setBet] = useState(true),
+    [skip, setSkip] = useState([]),
+    [ask, setAsk] = useState(null),
+    o = { rar, refined, better, skip },
+    bag = [...c.bag].sort((a, b) => a.rar - b.rar || a.ilvl - b.ilvl),
+    go = bag.filter((x) => !salvageBlock(c, x, o)),
+    sum = salvageSum(go),
+    left = {};
+  for (const x of bag) {
+    const w = salvageBlock(c, x, o);
+    if (w) left[w] = (left[w] || 0) + 1;
+  }
+  const flip = (id) => setSkip(skip.includes(id) ? skip.filter((x) => x !== id) : [...skip, id]),
+    names = (L) =>
+      SALVAGE_RAR.filter((r) => L.some((x) => x.rar === r))
+        .map((r) => `${L.filter((x) => x.rar === r).length} ${RARITY[r].name.toLowerCase()}`)
+        .join(", ");
+  return (
+    <div id="salvage" className="g-set">
+      <div>
+        <div className="l">Rarities to salvage</div>
+        <div className="g-seg" role="group" aria-label="Rarities to salvage">
+          {SALVAGE_RAR.map((r) => (
+            <button
+              key={r}
+              aria-pressed={rar.includes(r)}
+              className={rar.includes(r) ? "on" : ""}
+              onClick={() => setRar(rar.includes(r) ? rar.filter((x) => x !== r) : [...rar, r])}
+            >
+              {RARITY[r].name}
+              <small>{c.bag.filter((x) => x.rar === r).length} in bag</small>
+            </button>
+          ))}
+        </div>
+      </div>
+      <Toggle id="sv-ref" on={refined} set={setRef} label="Keep refined gear" sub="Anything at +1 or higher stays" />
+      <Toggle id="sv-bet" on={better} set={setBet} label="Keep upgrades" sub="Gear better than what you wear stays" />
+      <p className="g-mut">
+        Always kept: equipped, locked, broken and Legendary gear, and anything with a card in it. Tap an item below to leave it out.
+      </p>
+      {bag.length ? (
+        <div className="g-grid g-pk">
+          {bag.map((x) => {
+            const w = salvageBlock(c, x, o),
+              free = !w || w === "kept";
+            return (
+              <div key={x.id} className={w ? "off" : "go"}>
+                <ItemBtn it={x} on={!w} off={!free} onClick={free ? () => flip(x.id) : undefined} />
+                <small>
+                  {w
+                    ? {
+                        rarity: RARITY[x.rar].name,
+                        broken: "Broken",
+                        locked: "Locked",
+                        cards: "Has card",
+                        refined: `+${x.up}`,
+                        better: "Upgrade",
+                        kept: "Left out",
+                      }[w]
+                    : "Salvage"}
+                </small>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="g-mut">Your bag is empty.</p>
+      )}
+      <div className="g-note" id="sv-sum">
+        <b>{go.length ? `${go.length} item${go.length > 1 ? "s" : ""}: ${names(go)}` : "Nothing selected"}</b>
+        {go.length > 0 && (
+          <p>
+            You get {sum.essence} essence and {sum.ore} ore. Salvaging gives no Zeny.
+          </p>
+        )}
+        {Object.keys(left).length > 0 && (
+          <p className="g-mut">
+            Staying:{" "}
+            {Object.keys(left)
+              .map((k) => `${left[k]} ${SALVAGE_WHY[k]}`)
+              .join(", ")}
+            .
+          </p>
+        )}
+      </div>
+      <div className="g-btns">
+        <button id="sv-go" className="g-btn pri" disabled={!go.length} onClick={() => setAsk(go.map((x) => x.id))}>
+          Salvage {go.length || ""}
+        </button>
+      </div>
+      {ask &&
+        (() => {
+          const L = c.bag.filter((x) => ask.includes(x.id) && !salvageBlock(c, x, o)),
+            s = salvageSum(L);
+          return (
+            <div
+              className="g-ask"
+              role="alertdialog"
+              aria-modal="true"
+              aria-label="Confirm salvage"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setAsk(null);
+              }}
+            >
+              <div className="g-pan">
+                <h3 className="g-h">
+                  Salvage {L.length} item{L.length === 1 ? "" : "s"}?
+                </h3>
+                <p>{names(L)}.</p>
+                <p>
+                  You get {s.essence} essence and {s.ore} ore. This can't be undone.
+                </p>
+                <div className="g-btns" style={{ marginTop: 12 }}>
+                  <button
+                    id="sv-yes"
+                    className="g-btn bad"
+                    disabled={!L.length}
+                    onClick={() => {
+                      g.salvageBatch(ask, o);
+                      setAsk(null);
+                      setSkip([]);
+                    }}
+                  >
+                    Salvage
+                  </button>
+                  <button className="g-btn" onClick={() => setAsk(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+    </div>
+  );
+}
+function SalvageModal({ g }) {
+  useSignal(g.sig.ver);
+  return (
+    <Win g={g} title="Salvage" w={640} extra={<Wallet c={g.c} />}>
+      <SalvagePanel g={g} />
+    </Win>
+  );
+}
+
 /* ============================ 12b. GM TOOLS ================================
    Hidden unless DEFAULT_GM_KEY is set and the page is opened with #gm at the end of its address.
    Once unlocked, everything here acts on the real hero and the live shard, and it is saved.
@@ -26791,7 +27181,7 @@ function GmTab({ g }) {
 }
 
 /* ---- items ---- */
-function ItemBtn({ it, on, onClick, setTip, c, empty, arrow }) {
+function ItemBtn({ it, on, onClick, setTip, c, empty, arrow, off }) {
   if (!it)
     return (
       <button className="g-it" onClick={onClick} disabled={!onClick} aria-label={empty ? empty + " slot, empty" : "Empty"}>
@@ -26801,13 +27191,19 @@ function ItemBtn({ it, on, onClick, setTip, c, empty, arrow }) {
   return (
     <button
       className={`g-it r${it.rar}` + (on ? " on" : "") + (it.broken ? " brk" : "")}
-      aria-label={`${it.name}, ${rarOf(it).name}${it.broken ? ", broken" : ""}`}
+      aria-label={`${it.name}, ${rarOf(it).name}${it.broken ? ", broken" : ""}${it.locked ? ", locked" : ""}`}
+      disabled={!!off}
       onClick={onClick}
       onPointerEnter={(e) => e.pointerType === "mouse" && setTip && setTip({ kind: "item", it, x: e.clientX, y: e.clientY })}
       onPointerLeave={() => setTip && setTip(null)}
     >
       <img src={itemIcon(it)} alt="" />
       {arrow && <s>▲</s>}
+      {it.locked && (
+        <i className="lk">
+          <Ico n="lock" />
+        </i>
+      )}
       {it.up > 0 && <b>+{it.up}</b>}
     </button>
   );
@@ -27219,8 +27615,7 @@ function BagModal({ g, setTip }) {
     [sel, setSel] = useState(null),
     it = sel && c.bag.find((x) => x.id === sel),
     order = useMemo(() => [...c.bag].sort((a, b) => b.rar - a.rar || b.ilvl - a.ilvl), [c.bag]),
-    better = useMemo(() => new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), [c.bag, c.gear, c.level]),
-    junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !x.broken && !better.has(x.id)).map((x) => x.id);
+    better = useMemo(() => new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), [c.bag, c.gear, c.level]);
   return (
     <Win g={g} title="Bag" w={900} extra={<Wallet c={c} />}>
       <div className="g-cols">
@@ -27272,6 +27667,7 @@ function BagModal({ g, setTip }) {
                 </button>
                 <button
                   className="g-btn"
+                  disabled={!!it.locked}
                   onClick={() => {
                     g.salvage([it.id]);
                     setSel(null);
@@ -27279,6 +27675,7 @@ function BagModal({ g, setTip }) {
                 >
                   Salvage
                 </button>
+                <LockBtn g={g} it={it} />
               </div>
             </div>
           ) : (
@@ -27296,15 +27693,8 @@ function BagModal({ g, setTip }) {
             >
               Equip best gear
             </button>
-            <button
-              className="g-btn"
-              disabled={!junk.length}
-              onClick={() => {
-                g.salvage(junk);
-                setSel(null);
-              }}
-            >
-              Salvage {junk.length} common and uncommon
+            <button className="g-btn" disabled={!c.bag.length} onClick={() => g.modal("salvage")}>
+              Salvage by rarity
             </button>
             <button className="g-btn" onClick={() => g.modal("cards")}>
               Cards ({Object.values(c.cards || {}).reduce((a, n) => a + n, 0)})
@@ -27657,7 +28047,8 @@ function RefinePanel({ g, it, say }) {
 }
 function SmithModal({ g, setTip }) {
   void setTip;
-  const c = g.c,
+  const [tab, setTab] = useState("refine"),
+    c = g.c,
     all = [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag],
     [sel, setSel] = useState(all[0] && all[0].id),
     [res, setRes] = useState(null),
@@ -27678,8 +28069,27 @@ function SmithModal({ g, setTip }) {
         down: ["no", `The refine failed. ${res.name} dropped to +${res.to}.`],
         brk: ["no", `${res.name} +${res.from} broke. You can repair it below.`],
       }[res.what];
+  const tabs = (
+    <div className="g-tabs" role="tablist">
+      {[
+        ["refine", "Refine and repair"],
+        ["transfer", "Transfer refine"],
+        ["salvage", "Salvage"],
+      ].map(([k, t]) => (
+        <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+          {t}
+        </button>
+      ))}
+    </div>
+  );
+  if (tab !== "refine")
+    return (
+      <Win key={tab} g={g} title="Brannoc's forge" w={900} tabs={tabs} extra={<Wallet c={c} mats={false} />}>
+        {tab === "transfer" ? <TransferPanel g={g} /> : <SalvagePanel g={g} />}
+      </Win>
+    );
   return (
-    <Win g={g} title="Brannoc's forge" w={900} extra={<Wallet c={c} mats={false} />}>
+    <Win key="refine" g={g} title="Brannoc's forge" w={900} tabs={tabs} extra={<Wallet c={c} mats={false} />}>
       <div className="g-mats">
         <Wallet c={c} mats={MATS} />
         <button className="g-btn sm" disabled={c.mats.ore < SMELT} onClick={() => g.smelt("oridecon")}>
@@ -27722,6 +28132,9 @@ function SmithModal({ g, setTip }) {
             <div className="g-pan">
               <ItemCard it={it} c={c} compare={false} />
               <div style={{ padding: "0 14px 14px", display: "grid", gap: 12 }}>
+                <div className="g-btns">
+                  <LockBtn g={g} it={it} />
+                </div>
                 {it.broken ? <RepairPanel key={it.id} g={g} it={it} /> : <RefinePanel key={it.id} g={g} it={it} say={say} />}
                 {!it.broken && it.aff.length > 0 && (
                   <div>
@@ -27751,7 +28164,7 @@ function SmithModal({ g, setTip }) {
 function ShopModal({ g, setTip }) {
   const c = g.c,
     better = new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)),
-    junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !x.broken && !better.has(x.id));
+    junk = c.bag.filter((x) => x.rar <= 1 && !x.locked && !x.cards && !x.broken && !better.has(x.id));
   useEffect(() => {
     if (Date.now() - (g.stockT || 0) > 300000 || c.level > g.stockL + 1) {
       g.makeStock();
@@ -28693,6 +29106,7 @@ const MODALS = {
   cards: CardsModal,
   mvp: MvpModal,
   farm: FarmModal,
+  salvage: SalvageModal,
 };
 function Modals({ g, setTip }) {
   const m = useSignal(g.sig.modal),
