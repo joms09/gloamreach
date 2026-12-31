@@ -15598,7 +15598,10 @@ class View {
     this.po = mkCanvas(8, 8);
     this.pog = this.po.getContext("2d");
     this.applyQuality();
-    this.onRes = () => this.resize();
+    this.resize();
+    this.onRes = () => {
+      this.stale = true;
+    };
     window.addEventListener("resize", this.onRes);
     window.addEventListener("orientationchange", this.onRes);
     if (typeof ResizeObserver !== "undefined") {
@@ -15646,7 +15649,7 @@ class View {
     const g = this.g,
       q = (this.Q = QUALITY[g.set.quality]);
     this.auto = 1;
-    this.resize();
+    this.stale = true;
     g.fx.density = q.dens;
     g.fx.max = q.parts;
     if (g.fx.parts.length > q.parts) g.fx.parts.length = q.parts;
@@ -15657,6 +15660,7 @@ class View {
       }
   }
   resize() {
+    this.stale = false;
     if (!this.cv) return;
     const el = this.cv.parentElement || this.cv,
       w = Math.max(1, el.clientWidth),
@@ -15731,6 +15735,9 @@ class View {
     this.last = now;
     const t0 = performance.now();
     this.time += dt;
+    /* Resizing wipes the canvas, so it only ever happens right before a draw. */
+    this.autoScale(dt);
+    if (this.stale) this.resize();
     try {
       if (g.sig.screen.v === "title") {
         this.drawTitle(dt);
@@ -15749,7 +15756,6 @@ class View {
     this.ms = lerp(this.ms, cost, 0.08);
     this.fps = lerp(this.fps, 1 / dt, 0.07);
     this.frames++;
-    this.autoScale(dt);
     g.hudT -= dt;
     if (g.hudT <= 0) {
       g.hudT = 0.05;
@@ -15777,17 +15783,17 @@ class View {
         this.asHold = this.time + 90;
         this.asBad = 0;
         this.asFps = 0;
-        this.resize();
+        this.stale = true;
         return;
       }
       this.asFps = this.fps;
       this.auto = Math.max(0.6, this.auto - 0.12);
-      this.resize();
+      this.stale = true;
     } else if (r > 0.95 && this.auto < 1 && this.asT > 14) {
       this.asT = 0;
       this.auto = Math.min(1, this.auto + 0.08);
       this.asFps = 0;
-      this.resize();
+      this.stale = true;
     }
   }
   game(dt) {
