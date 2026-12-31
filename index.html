@@ -25559,10 +25559,22 @@ function CloudTab({ g }) {
             st.detail),
         S.sandbox && (React.createElement("div", { className: "g-note" }, "You are playing inside claude.ai, which blocks calls to other sites. Here, saves sync between your devices through this page's own private storage. Supabase takes over when you host the game yourself.")),
         simple && React.createElement(EmailLink, { g: g }),
-        simple && (React.createElement("button", { className: "g-btn sm", style: { justifySelf: "start" }, onClick: () => setAdv(!adv), "aria-expanded": adv },
-            adv ? "Hide" : "Show",
-            " project settings")),
-        (!simple || adv) && (React.createElement(React.Fragment, null,
+        simple && (React.createElement("div", { className: "g-btns" },
+            React.createElement("button", { id: "sync-now", className: "g-btn sm", disabled: busy || !S.provider, onClick: async () => {
+                    setBusy(true);
+                    await S.resume();
+                    setBusy(false);
+                } }, busy ? "Syncing..." : "Sync now"),
+            (S.cfg.url !== DEFAULT_SUPABASE_URL || S.cfg.key !== DEFAULT_SUPABASE_ANON_KEY) && (React.createElement("button", { id: "sync-own", className: "g-btn sm", disabled: busy, onClick: async () => {
+                    setBusy(true);
+                    await S.setConfig({ url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_ANON_KEY });
+                    setF({ url: S.cfg.url, key: S.cfg.key, slot: S.cfg.slot });
+                    setBusy(false);
+                } }, "Go back to the game's own cloud")),
+            g.gm.ok && (React.createElement("button", { className: "g-btn sm", onClick: () => setAdv(!adv), "aria-expanded": adv },
+                adv ? "Hide" : "Show",
+                " project settings")))),
+        (!simple || (adv && g.gm.ok)) && (React.createElement(React.Fragment, null,
             React.createElement("div", null,
                 React.createElement("label", { htmlFor: "sb-url" }, "Supabase URL"),
                 React.createElement("input", { id: "sb-url", className: "g-in", value: f.url, onChange: set("url"), placeholder: "https://yourproject.supabase.co", autoComplete: "off", autoCapitalize: "off", spellCheck: false, inputMode: "url" })),

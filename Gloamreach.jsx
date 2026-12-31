@@ -27645,11 +27645,42 @@ function CloudTab({ g }) {
       )}
       {simple && <EmailLink g={g} />}
       {simple && (
-        <button className="g-btn sm" style={{ justifySelf: "start" }} onClick={() => setAdv(!adv)} aria-expanded={adv}>
-          {adv ? "Hide" : "Show"} project settings
-        </button>
+        <div className="g-btns">
+          <button
+            id="sync-now"
+            className="g-btn sm"
+            disabled={busy || !S.provider}
+            onClick={async () => {
+              setBusy(true);
+              await S.resume();
+              setBusy(false);
+            }}
+          >
+            {busy ? "Syncing..." : "Sync now"}
+          </button>
+          {(S.cfg.url !== DEFAULT_SUPABASE_URL || S.cfg.key !== DEFAULT_SUPABASE_ANON_KEY) && (
+            <button
+              id="sync-own"
+              className="g-btn sm"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                await S.setConfig({ url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_ANON_KEY });
+                setF({ url: S.cfg.url, key: S.cfg.key, slot: S.cfg.slot });
+                setBusy(false);
+              }}
+            >
+              Go back to the game's own cloud
+            </button>
+          )}
+          {g.gm.ok && (
+            <button className="g-btn sm" onClick={() => setAdv(!adv)} aria-expanded={adv}>
+              {adv ? "Hide" : "Show"} project settings
+            </button>
+          )}
+        </div>
       )}
-      {(!simple || adv) && (
+      {(!simple || (adv && g.gm.ok)) && (
         <>
           <div>
             <label htmlFor="sb-url">Supabase URL</label>
