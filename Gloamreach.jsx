@@ -12047,6 +12047,7 @@ class Game {
 
   /* ---- session ---- */
   start(cls, name) {
+    this.stopFarm();
     this.gmCalm();
     this.path = null;
     this.sig.path.set(null);
@@ -12087,6 +12088,7 @@ class Game {
     this.persist(true);
   }
   quit() {
+    this.stopFarm();
     this.gmCalm();
     this.stopPath();
     this.net.leave();
@@ -16960,10 +16962,8 @@ class Input {
     else if (c === "KeyF") this.taps.add("act");
     else if (c === "Tab") this.taps.add("tab");
     else if (c === "KeyR") g.setAuto(!g.c.auto);
-    else if (c === "KeyG" && g.gm.ok) {
-      if (g.farm) g.stopFarm();
-      else g.setFarm(g.farmOpt);
-    } else if (/^Digit[1-6]$/.test(c)) this.queue = { i: +c[5] - 1 };
+    else if (c === "KeyG") g.toggleFarm();
+    else if (/^Digit[1-6]$/.test(c)) this.queue = { i: +c[5] - 1 };
   }
   down(e) {
     const g = this.g;
@@ -19110,9 +19110,9 @@ Object.assign(Game.prototype, {
   },
 });
 
-/* ---- GM auto farm ----
+/* ---- Auto farm ----
    Hunts one zone by itself: finds monsters, walks to them, fights, drinks, loots and comes back after a death.
-   Only runs while the GM tools are unlocked, only in the open world, and it is never saved. */
+   For everyone, in the open world only. It uses what the hero can already do, and it is off again after a reload. */
 const FARM_SKILLS = {
   bladeweaver: [
     [4, (f) => f.d < 150],
@@ -19144,14 +19144,14 @@ Object.assign(Game.prototype, {
       this.snd.play("deny");
       return false;
     };
-    if (!this.gm.ok || !this.c || !this.p) return false;
+    if (!this.c || !this.p) return false;
     if (this.p.state === "dead") return no("You can't do that right now");
     if (this.world.kind !== "reach") return no("Leave the rift first");
     const O = { ...FARM_DEFAULT, ...o };
     if (!ZONE_KEYS.includes(O.zone))
       O.zone = ZONE_KEYS.includes(this.world.zoneAt(this.p.x, this.p.y)) ? this.world.zoneAt(this.p.x, this.p.y) : "woods";
     if (O.what !== "any" && O.what !== "elite" && !ZONE_MOBS[O.zone].includes(O.what)) O.what = "any";
-    this.gmTouch();
+    if (this.gm.ok) this.gmTouch();
     this.stopPath();
     this.input.release();
     this.farm = {
@@ -19171,12 +19171,28 @@ Object.assign(Game.prototype, {
       y: this.p.y,
       still: 0,
     };
-    if (this.world.zoneAt(this.p.x, this.p.y) !== O.zone) this.gmGo("way:" + O.zone);
-    this.toast(`Auto farm on: ${ZONES[O.zone].name}`, "quest");
     this.sig.modal.set(null);
+    this.toast(`Auto farm on: ${ZONES[O.zone].name}`, "quest");
+    this.farmGo();
     this.changed();
     this.sig.setVer.bump();
     return true;
+  },
+  /* The button and the G key: stop, go again with the last choices, or ask the first time. */
+  toggleFarm() {
+    if (this.farm) this.stopFarm();
+    else if (this.farmOpt) this.setFarm(this.farmOpt);
+    else this.modal("farm");
+  },
+  /* Travels by goddess statue if that one is awake. Otherwise the hero walks there. */
+  farmGo() {
+    const F = this.farm,
+      z = F.zone;
+    if (this.world.zoneAt(this.p.x, this.p.y) === z) return;
+    if (this.gm.ok) this.gmGo("way:" + z);
+    else if (this.c.way && this.c.way[z] && this.combat <= 0) this.travel(z);
+    F.goal = null;
+    F.pts = [];
   },
   stopFarm(why) {
     const F = this.farm;
@@ -19192,7 +19208,7 @@ Object.assign(Game.prototype, {
     const F = this.farm,
       p = this.p;
     if (!F) return;
-    if (!this.gm.ok || !p || this.world.kind !== "reach") {
+    if (!p || this.world.kind !== "reach") {
       this.stopFarm();
       return;
     }
@@ -19205,8 +19221,8 @@ Object.assign(Game.prototype, {
         this.stopFarm("Auto farm stopped: five deaths in three minutes");
         return;
       }
-      this.gmGo("way:" + F.zone);
-      F.goal = null;
+      this.combat = 0;
+      this.farmGo();
       return;
     }
     if (F.tidy && this.c.bag.length >= BAG_SIZE - 4) {
@@ -19216,15 +19232,12 @@ Object.assign(Game.prototype, {
     }
     this.changed();
   },
+  /* What it hunts, plus anything close enough to be a threat. */
   farmWants(e) {
     const F = this.farm;
-    return (
-      this.alive(e) &&
-      !e.hidden &&
-      (e.boss ? F.boss : F.what === "any" || (F.what === "elite" ? e.elite : e.type === F.what)) &&
-      !((F.bad.get(e.id) || 0) > this.time) &&
-      this.world.zoneAt(e.x, e.y) === F.zone
-    );
+    if (!this.alive(e) || e.hidden || (F.bad.get(e.id) || 0) > this.time || (e.boss && !F.boss)) return false;
+    if (!e.boss && hyp(e.x - this.p.x, e.y - this.p.y) < 150) return true;
+    return (e.boss || F.what === "any" || (F.what === "elite" ? e.elite : e.type === F.what)) && this.world.zoneAt(e.x, e.y) === F.zone;
   },
   /* Loot first, then the nearest monster, then the nearest camp that should have some. */
   farmGoal() {
@@ -19764,7 +19777,6 @@ Object.assign(Game.prototype, {
     this.saves.backup("Before GM changes");
   },
   gmCalm() {
-    this.stopFarm();
     const G = this.gm;
     if (!G.god && G.speed === 1) return;
     G.god = false;
@@ -24315,6 +24327,7 @@ const CSS = `
 /* ---- small shared pieces ---- */
 const PATHS = {
   gear: "M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zM19.4 13.5l1.7 1.3-1.9 3.3-2-.8a7.6 7.6 0 0 1-2.1 1.2l-.3 2.1h-3.7l-.3-2.1a7.6 7.6 0 0 1-2.1-1.2l-2 .8-1.9-3.3 1.7-1.3a7.4 7.4 0 0 1 0-2.9L4.8 9.3 6.700 6l2 .8a7.600 7.600 0 0 1 2.100-1.200l.3-2.100h3.700l.3 2.100a7.600 7.600 0 0 1 2.100 1.200l2-.8 1.900 3.300-1.700 1.300a7.400 7.400 0 0 1 0 2.900z",
+  farm: "M12 2.500v4.500M12 17v4.500M2.500 12h4.500M17 12h4.500M12 12m-6.500 0a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0M12 12m-1.500 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0",
   char: "M12 4a3.6 3.6 0 1 1 0 7.200A3.600 3.600 0 0 1 12 4zM4.800 20c.7-4.300 3.400-6.300 7.200-6.300s6.500 2 7.200 6.300",
   talents:
     "M12 3v6m0 0l-5 4m5-4l5 4M7 13v4m10-4v4M12 3m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 19m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M17 19m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
@@ -24996,6 +25009,7 @@ function RightCol({ g, touch }) {
                 <IconBtn n="talents" label="Talents" badge={pts} onClick={() => g.modal("talents")} />
               </div>
               <div className="g-row">
+                <IconBtn n="farm" label="Auto farm" onClick={() => g.modal("farm")} />
                 <IconBtn n="bag" label="Bag" onClick={() => g.modal("bag")} />
                 <IconBtn n="map" label="Map" onClick={() => g.modal("map")} />
               </div>
@@ -25212,6 +25226,7 @@ function ActionBar({ g, setTip }) {
         </button>
       </div>
       <div className="g-slots">
+        <IconBtn n="farm" k="G" label="Auto farm" onClick={() => g.modal("farm")} />
         <IconBtn n="char" k="C" label="Character" badge={c.attrPts + (nextJob(c) ? 1 : 0)} onClick={() => g.modal("char")} />
         <IconBtn n="talents" k="K" label="Talents" badge={c.talentPts} onClick={() => g.modal("talents")} />
         <IconBtn n="bag" k="I" label="Bag" onClick={() => g.modal("bag")} />
@@ -26051,6 +26066,86 @@ function RepairPanel({ g, it }) {
   );
 }
 
+/* ---- auto farm ---- */
+function FarmModal({ g }) {
+  useSignal(g.sig.ver);
+  const F = g.farm,
+    [o, setO] = useState(() => ({
+      ...FARM_DEFAULT,
+      zone: g.c.level >= ZONES.cavern.min ? "cavern" : g.c.level >= ZONES.ash.min + 2 ? "ash" : "woods",
+      ...(F || g.farmOpt),
+    })),
+    set = (k) => (v) => {
+      const n = { ...o, [k]: v };
+      if (k === "zone") n.what = n.what === "elite" ? "elite" : "any";
+      setO(n);
+      g.farmOpt = n;
+      if (g.farm && k !== "zone" && k !== "what") g.farm[k] = v;
+    };
+  return (
+    <Win g={g} title="Auto farm" w={600}>
+      <div className="g-set" id="farm">
+        <p className="g-mut">
+          Your hero hunts by itself in the open world. Move by hand at any time and it carries on after you let go. It pauses while a window
+          is open and only runs while this page is on screen.
+        </p>
+        <div className="g-gmr">
+          <Pick
+            id="farm-zone"
+            label="Where"
+            v={o.zone}
+            set={set("zone")}
+            opts={ZONE_KEYS.map((z) => [z, `${ZONES[z].name}, Lv. ${ZONES[z].min}-${ZONES[z].max}`])}
+          />
+          <Pick
+            id="farm-what"
+            label="Hunt"
+            v={o.what}
+            set={set("what")}
+            opts={[["any", "Any monster"], ["elite", "Elites only"], ...[...new Set(ZONE_MOBS[o.zone])].map((k) => [k, ENEMIES[k].name])]}
+          />
+        </div>
+        <Toggle id="farm-skills" on={o.skills} set={set("skills")} label="Use skills" sub="Off: basic attacks only" />
+        <Toggle id="farm-loot" on={o.loot} set={set("loot")} label="Pick up loot" sub="Walks to drops nearby" />
+        <Toggle id="farm-pots" on={o.pots} set={set("pots")} label="Drink potions" sub="Uses the potions in your bag" />
+        <Toggle
+          id="farm-tidy"
+          on={o.tidy}
+          set={set("tidy")}
+          label="Salvage junk when the bag fills"
+          sub="Common and uncommon gear that is no better than yours. Never refined, broken or carded gear"
+        />
+        <Toggle id="farm-boss" on={o.boss} set={set("boss")} label="Fight MVPs too" sub="Off: walks past them" />
+        {!F && !(g.c.way && g.c.way[o.zone]) && !g.gm.ok && (
+          <p className="g-mut">You haven't awakened the goddess statue in {ZONES[o.zone].name} yet, so your hero will walk there.</p>
+        )}
+        {g.c.level < ZONES[o.zone].min && (
+          <p className="g-dn">These monsters are above your level. Farming stops after five deaths in three minutes.</p>
+        )}
+        <div className="g-btns">
+          <button
+            className={"g-btn " + (F ? "bad" : "pri")}
+            onClick={() => {
+              if (F && F.zone === o.zone && F.what === o.what) g.stopFarm();
+              else {
+                g.farmOpt = o;
+                g.setFarm(o);
+              }
+            }}
+          >
+            {!F ? "Start auto farm" : F.zone === o.zone && F.what === o.what ? "Stop auto farm" : "Switch to this"}
+          </button>
+          {F && (
+            <span className="g-mut" style={{ alignSelf: "center" }}>
+              {F.kills} kills so far
+            </span>
+          )}
+        </div>
+      </div>
+    </Win>
+  );
+}
+
 /* ============================ 12b. GM TOOLS ================================
    Hidden unless DEFAULT_GM_KEY is set and the page is opened with #gm at the end of its address.
    Once unlocked, everything here acts on the real hero and the live shard, and it is saved.
@@ -26501,74 +26596,6 @@ function GmWorld({ g }) {
     </section>
   );
 }
-function GmFarm({ g }) {
-  const F = g.farm,
-    [o, setO] = useState(() => ({ ...FARM_DEFAULT, zone: "woods", ...(F || g.farmOpt) })),
-    set = (k) => (v) => {
-      const n = { ...o, [k]: v };
-      if (k === "zone") n.what = n.what === "elite" ? "elite" : "any";
-      setO(n);
-      g.farmOpt = n;
-      if (g.farm && k !== "zone" && k !== "what") g.farm[k] = v;
-    };
-  return (
-    <section id="gm-farm">
-      <h3 className="g-h">Auto farm</h3>
-      <div className="g-set">
-        <p className="g-mut">
-          Your hero hunts by itself in the open world. Move by hand at any time and it carries on after you let go. It pauses while a window
-          is open and only runs while this page is on screen.
-        </p>
-        <div className="g-gmr">
-          <Pick
-            id="gm-f-zone"
-            label="Where"
-            v={o.zone}
-            set={set("zone")}
-            opts={ZONE_KEYS.map((z) => [z, `${ZONES[z].name}, Lv. ${ZONES[z].min}-${ZONES[z].max}`])}
-          />
-          <Pick
-            id="gm-f-what"
-            label="Hunt"
-            v={o.what}
-            set={set("what")}
-            opts={[["any", "Any monster"], ["elite", "Elites only"], ...[...new Set(ZONE_MOBS[o.zone])].map((k) => [k, ENEMIES[k].name])]}
-          />
-        </div>
-        <Toggle id="gm-f-skills" on={o.skills} set={set("skills")} label="Use skills" sub="Off: basic attacks only" />
-        <Toggle id="gm-f-loot" on={o.loot} set={set("loot")} label="Pick up loot" sub="Walks to drops nearby" />
-        <Toggle id="gm-f-pots" on={o.pots} set={set("pots")} label="Drink potions" sub="Uses the potions in your bag" />
-        <Toggle
-          id="gm-f-tidy"
-          on={o.tidy}
-          set={set("tidy")}
-          label="Salvage junk when the bag fills"
-          sub="Common and uncommon gear that is no better than yours. Never refined, broken or carded gear"
-        />
-        <Toggle id="gm-f-boss" on={o.boss} set={set("boss")} label="Fight MVPs too" sub="Off: walks past them" />
-        <div className="g-btns">
-          <button
-            className={"g-btn " + (F ? "bad" : "pri")}
-            onClick={() => {
-              if (F && F.zone === o.zone && F.what === o.what) g.stopFarm();
-              else {
-                g.farmOpt = o;
-                g.setFarm(o);
-              }
-            }}
-          >
-            {!F ? "Start auto farm" : F.zone === o.zone && F.what === o.what ? "Stop auto farm" : "Switch to this"}
-          </button>
-          {F && (
-            <span className="g-mut" style={{ alignSelf: "center" }}>
-              {F.kills} kills so far
-            </span>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
 function GmTab({ g }) {
   useSignal(g.sig.setVer);
   useSignal(g.sig.ver);
@@ -26645,7 +26672,6 @@ function GmTab({ g }) {
       ) : (
         <>
           <GmHero key={c.cls} g={g} />
-          <GmFarm g={g} />
           <GmRates g={g} />
           <GmItems g={g} />
           <GmWorld g={g} />
@@ -28494,6 +28520,7 @@ function SettingsModal({ g }) {
               ["Next target", "Tab"],
               ["Interact", "F"],
               ["Auto-attack", "R"],
+              ["Auto farm", "G"],
               ["Health potion", "Q"],
               ["Elixir", "E"],
               ["Character", "C"],
@@ -28563,6 +28590,7 @@ const MODALS = {
   players: PlayersModal,
   cards: CardsModal,
   mvp: MvpModal,
+  farm: FarmModal,
 };
 function Modals({ g, setTip }) {
   const m = useSignal(g.sig.modal),
