@@ -1830,8 +1830,17 @@ const refineCost = (it, cat) => {
         c[cat] = 1;
     return c;
 };
-const MATS = ["ore", "herb", "essence", "oridecon", "elunium", "enriched", "hd"], SMELT = 5;
-const STONE_PRICE = { oridecon: 60, elunium: 60, enriched: 300, hd: 600 };
+const MATS = ["ore", "herb", "essence", "oridecon", "elunium", "enriched", "hd", "scroll"], SMELT = 5;
+const STONE_PRICE = { oridecon: 60, elunium: 60, enriched: 300, hd: 600, scroll: 450 };
+/* ---- Broken gear keeps its level and cards, but gives nothing until it is repaired. An item without the flag is whole. ---- */
+const repairFee = (it) => Math.round(40 * (1 + it.ilvl * 0.32) * (1 + it.rar * 0.45) * (1 + (it.up || 0) * 0.3)), repairStones = (it) => 3 + Math.floor((it.up || 0) / 3);
+const fixBroken = (it) => {
+    if (!it || it.broken === true || it.broken === undefined)
+        return it;
+    const o = { ...it };
+    delete o.broken;
+    return o;
+};
 const reforgeCost = (it) => ({
     gold: Math.round(45 * (1 + it.ilvl * 0.35) * (1 + it.rar * 0.6)),
     herb: 1 + it.rar,
@@ -1910,7 +1919,7 @@ function newCharacter(cls, name) {
         tal: {},
         gear: starterGear(cls),
         bag: [],
-        mats: { ore: 3, herb: 0, essence: 0, oridecon: 2, elunium: 1, enriched: 0, hd: 0 },
+        mats: { ore: 3, herb: 0, essence: 0, oridecon: 2, elunium: 1, enriched: 0, hd: 0, scroll: 0 },
         pots: { hp: 5, en: 3 },
         story: 0,
         storyHave: 0,
@@ -1924,6 +1933,7 @@ function newCharacter(cls, name) {
         bossKills: {},
         cards: {},
         mvp: {},
+        auto: false,
         bornAt: Date.now(),
         tips: {},
     };
@@ -1946,9 +1956,17 @@ function repairCharacter(c) {
     for (const s of SLOTS)
         if (out.gear[s] && !okItem(out.gear[s]))
             out.gear[s] = null;
-    out.bag = (Array.isArray(c.bag) ? c.bag : []).filter(okItem).slice(0, BAG_SIZE).map(fixCards);
-    for (const s of SLOTS)
-        out.gear[s] = fixCards(out.gear[s]);
+    out.bag = (Array.isArray(c.bag) ? c.bag : []).filter(okItem).map((x) => fixBroken(fixCards(x)));
+    for (const s of SLOTS) {
+        const it = fixBroken(fixCards(out.gear[s]));
+        out.gear[s] = it;
+        if (it && it.broken) {
+            out.gear[s] = null;
+            out.bag.push(it);
+        }
+    }
+    out.bag = out.bag.slice(0, BAG_SIZE + SLOTS.length);
+    out.auto = c.auto === true;
     const src = c.cards && typeof c.cards === "object" ? c.cards : {}, mv = c.mvp && typeof c.mvp === "object" ? c.mvp : {};
     out.cards = {};
     out.mvp = {};
@@ -1973,7 +1991,7 @@ function computeStats(c, b = {}) {
     const C = CLASSES[c.cls], g = {}, L = c.level;
     for (const s of SLOTS) {
         const it = c.gear[s];
-        if (!it)
+        if (!it || it.broken)
             continue;
         const st = itemStats(it);
         for (const k in st)
@@ -2083,10 +2101,10 @@ const stamp = (t) => {
     const d = Date.parse(t);
     return isNaN(d) ? null : new Date(d).toISOString();
 };
-/* ---- save links ----
+/* ---- save slots ----
    With DEFAULT_SAVE_SLOT = "auto" every browser gets its own long random slot, so friends never share a save.
-   A save link (page address + #save=slot) joins another device to the same save, or brings it back after the
-   browser cleared its storage. The slot is the only thing protecting a save, so treat the link as private. */
+   Signing in by email (see below) carries the slot to other devices. Older save links (#save=slot) still open.
+   The slot is the only thing protecting a save, so it is never shown. */
 const newSlot = () => {
     const b = new Uint8Array(15), A = "abcdefghjkmnpqrstuvwxyz23456789";
     if (window.crypto && window.crypto.getRandomValues)
@@ -2273,6 +2291,7 @@ class SaveManager {
         this.booted = new Signal(false);
         this.onHydrate = null;
         this.onToast = null;
+        this.initEmail();
         this.timer = null;
         this.busy = null;
         this.fails = 0;
@@ -2424,9 +2443,6 @@ class SaveManager {
         this.blocked = false;
         this.pushedHash = null;
         return this.connect();
-    }
-    link() {
-        return window.location.origin + window.location.pathname + window.location.search + "#save=" + this.cfg.slot;
     }
     /* Reads a save link, then removes it from the address bar so the page can be shared safely. */
     readLink() {
@@ -2720,6 +2736,205 @@ class SaveManager {
             return { ok: false, msg: e.message };
         }
     }
+}
+/* ---- Email save link ----
+   A save is found by its slot key. Signing in by email stores that key in the player's own Supabase Auth profile
+   (user_metadata.gloam_slot), so the same email finds the same save on any device. No table or policy changes.
+   These are the REST calls behind supabase.auth.signInWithOtp, verifyOtp, updateUser and signOut. */
+const K_AUTH = "gloam.auth.v1", K_PEND = "gloam.auth.wait.v1", OTP_WAIT = 60000, OTP_LIFE = 3600000;
+const okEmail = (s) => /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(s) && s.length <= 254, okSlot = (s) => typeof s === "string" && /^[\w-]{6,80}$/.test(s);
+/* Reads what a player types: a code, or the whole link from the email. */
+const otpFrom = (t) => {
+    t = (t || "").trim();
+    const d = t.replace(/[\s-]/g, "");
+    if (/^\d{6,10}$/.test(d))
+        return { token: d };
+    const m = /[?&#](?:token_hash|token)=([\w-]{10,200})/.exec(t), k = /[?&#]type=(magiclink|signup|email|invite)/.exec(t);
+    return m ? { token_hash: m[1], type: k ? k[1] : "email" } : null;
+};
+Object.assign(SaveManager.prototype, {
+    initEmail() {
+        const a = store.json(K_AUTH, null), w = store.json(K_PEND, null), wait = w && okEmail(w.email || "") && Date.now() - w.at < OTP_LIFE;
+        if (!wait)
+            store.set(K_PEND, "null");
+        this.email = new Signal(a && a.email ? { step: "linked", email: a.email } : wait ? { step: "sent", email: w.email, at: w.at } : { step: "none", email: "" });
+    },
+    linked() {
+        return this.email.v.step === "linked" ? this.email.v.email : "";
+    },
+    async auth(path, body, o = {}) {
+        let res;
+        try {
+            res = await fetch(this.cfg.url
+                .trim()
+                .replace(/\/+$/, "")
+                .replace(/\/rest\/v1$/, "") +
+                "/auth/v1/" +
+                path, {
+                method: o.method || "POST",
+                headers: {
+                    apikey: this.cfg.key.trim(),
+                    "Content-Type": "application/json",
+                    ...(o.token ? { Authorization: "Bearer " + o.token } : {}),
+                },
+                body: body ? JSON.stringify(body) : undefined,
+                cache: "no-store",
+            });
+        }
+        catch (e) {
+            throw new CloudError("network", "No connection. Try again when you are online.");
+        }
+        let j = {};
+        try {
+            j = await res.json();
+        }
+        catch (e) {
+            /* empty answer */
+        }
+        if (res.ok)
+            return j;
+        const c = j.error_code || j.code || "", m = j.msg || j.message || j.error_description || "";
+        if (res.status === 429)
+            throw new CloudError("rate", "Too many emails were asked for. Wait a minute, then try again.");
+        if (c === "otp_expired" || c === "otp_disabled" || /expired|invalid.*token|token.*invalid/i.test(m))
+            throw new CloudError("otp", "That code is wrong, expired or already used. Check it, or send a new one.");
+        if (c === "email_address_not_authorized")
+            throw new CloudError("mail", "The game's email service can't write to that address yet.");
+        throw new CloudError("server", m || "The sign-in service answered with status " + res.status);
+    },
+    async sendEmail(email) {
+        email = email.trim().toLowerCase();
+        if (!okEmail(email))
+            throw new CloudError("mail", "That doesn't look like an email address.");
+        const v = this.email.v, left = v.step === "sent" && v.email === email ? OTP_WAIT - (Date.now() - v.at) : 0;
+        if (left > 0)
+            throw new CloudError("rate", `You can send another in ${Math.ceil(left / 1000)} sec.`);
+        const back = /^https?:/.test(window.location.protocol)
+            ? "?redirect_to=" + encodeURIComponent(window.location.origin + window.location.pathname)
+            : "";
+        await this.auth("otp" + back, { email, create_user: true, data: {} });
+        const at = Date.now();
+        store.set(K_PEND, JSON.stringify({ email, at }));
+        this.email.set({ step: "sent", email, at });
+    },
+    async useCode(text) {
+        const c = otpFrom(text), email = this.email.v.email;
+        if (!c)
+            throw new CloudError("otp", "Enter the code from the email, or paste the whole link from it.");
+        return this.bindEmail(await this.auth("verify", c.token ? { type: "email", email, token: c.token } : { type: c.type, token_hash: c.token_hash }));
+    },
+    /* First time: the email remembers this device's save. After that: this device joins the save the email remembers.
+       Joining goes through the normal merge, which keeps the further-along hero and backs up the other. */
+    async bindEmail(ses) {
+        const token = ses && ses.access_token;
+        if (!token)
+            throw new CloudError("server", "The sign-in did not finish. Try again.");
+        const user = ses.user && ses.user.email ? ses.user : await this.auth("user", null, { method: "GET", token }), was = (user.user_metadata || {}).gloam_slot;
+        let there = okSlot(was) ? was : null, joined = false;
+        if (there && there !== this.cfg.slot) {
+            const L = await this.look(there);
+            if (L.length || !Object.keys(this.data.chars).length) {
+                await this.setConfig({ slot: there });
+                joined = L.length > 0;
+            }
+            else
+                there = null;
+        }
+        if (there !== this.cfg.slot)
+            await this.auth("user", { data: { gloam_slot: this.cfg.slot } }, { method: "PUT", token });
+        store.set(K_AUTH, JSON.stringify({ email: user.email, refresh: ses.refresh_token || "" }));
+        store.set(K_PEND, "null");
+        this.email.set({ step: "linked", email: user.email });
+        if (!joined)
+            this.resume();
+        if (this.onToast)
+            this.onToast(joined ? "Your heroes are here" : `Save linked to ${user.email}`);
+        return joined;
+    },
+    cancelEmail() {
+        store.set(K_PEND, "null");
+        this.email.set({ step: "none", email: "" });
+    },
+    async session() {
+        const a = store.json(K_AUTH, {});
+        if (!a.refresh)
+            throw new CloudError("otp", "Sign in again to do that.");
+        const s = await this.auth("token?grant_type=refresh_token", { refresh_token: a.refresh });
+        store.set(K_AUTH, JSON.stringify({ ...a, refresh: s.refresh_token || a.refresh }));
+        return s.access_token;
+    },
+    /* This device lets go of the linked save. Its heroes stay here, under a new save of their own. */
+    async signOut() {
+        try {
+            await this.auth("logout?scope=local", null, { token: await this.session() });
+        }
+        catch (e) {
+            /* offline or already signed out: forgetting it here is enough */
+        }
+        store.set(K_AUTH, "null");
+        this.email.set({ step: "none", email: "" });
+        await this.setConfig({ slot: "auto" });
+    },
+    /* The email forgets this save. Devices that already have it keep it. */
+    async unlink() {
+        const token = await this.session();
+        await this.auth("user", { data: { gloam_slot: null } }, { method: "PUT", token });
+        await this.auth("logout?scope=local", null, { token }).catch(() => { });
+        store.set(K_AUTH, "null");
+        this.email.set({ step: "none", email: "" });
+    },
+    /* Coming back from the link in the email. The address is cleaned at once so a sign-in never sits in the address bar. */
+    readEmail() {
+        const h = new URLSearchParams(window.location.hash.slice(1)), q = new URLSearchParams(window.location.search), th = q.get("token_hash"), clean = () => {
+            q.delete("token_hash");
+            q.delete("type");
+            const s = q.toString();
+            try {
+                window.history.replaceState(null, "", window.location.pathname + (s ? "?" + s : ""));
+            }
+            catch (e) {
+                /* sandboxed */
+            }
+        }, bad = (e) => {
+            if (this.onToast)
+                this.onToast(e.message);
+        };
+        if (h.get("access_token")) {
+            const ses = { access_token: h.get("access_token"), refresh_token: h.get("refresh_token") };
+            clean();
+            this.ready()
+                .then(() => this.bindEmail(ses))
+                .catch(bad);
+            return true;
+        }
+        if (th) {
+            const type = q.get("type") || "email";
+            clean();
+            this.ready()
+                .then(() => this.auth("verify", { type, token_hash: th }))
+                .then((s) => this.bindEmail(s))
+                .catch(bad);
+            return true;
+        }
+        if (h.get("error_code") || h.get("error_description")) {
+            clean();
+            bad(new Error("That email link has expired or was already used. Send a new one from Settings."));
+            return true;
+        }
+        return false;
+    },
+    async ready() {
+        if (this.connecting)
+            await this.connecting;
+    },
+});
+{
+    const read = SaveManager.prototype.readLink;
+    SaveManager.prototype.readLink = function () {
+        if (!this.sandbox && this.hasSupabase() && this.readEmail())
+            return;
+        read.call(this);
+    };
 }
 /* ============================ 5. SOUND (synthesised, no files) ============= */
 class Sound {
@@ -8689,6 +8904,8 @@ const tyrantPart = (part, skin = "") => Art.get("ty" + part + skin, () => {
 });
 /* ---- Icons: drawn at 64 units, cached as data URLs for the React UI ---- */
 const ICON_BG = {
+    scroll: "#c08a5a",
+    card: "#8f62b8",
     twinfang: "#5a1f28",
     crescent: "#24507a",
     whirl: "#3c4a66",
@@ -9276,6 +9493,50 @@ const ICONS = {
         g.fillStyle = "#fffbe6";
         poly(g, [32, 22, 39, 32, 32, 42, 25, 32]);
         g.fill();
+    },
+    scroll(g) {
+        g.fillStyle = "#e9d3a0";
+        g.strokeStyle = "#8a5f2c";
+        g.lineWidth = 2.4;
+        g.beginPath();
+        g.moveTo(17, 14);
+        g.lineTo(47, 14);
+        g.quadraticCurveTo(43, 32, 47, 50);
+        g.lineTo(17, 50);
+        g.quadraticCurveTo(21, 32, 17, 14);
+        g.fill();
+        g.stroke();
+        g.fillStyle = "#c08a4a";
+        for (const y of [10, 48]) {
+            g.beginPath();
+            g.ellipse(32, y + 3, 19, 5, 0, 0, TAU);
+            g.fill();
+            g.stroke();
+        }
+        g.strokeStyle = "#a8322a";
+        g.lineWidth = 4.4;
+        g.beginPath();
+        g.moveTo(25, 39);
+        g.lineTo(37, 27);
+        g.stroke();
+        g.fillStyle = "#6a4a34";
+        poly(g, [31, 21, 41, 23, 43, 33, 38, 32, 33, 27]);
+        g.fill();
+    },
+    card(g) {
+        glowDot(g, 32, 32, 30, "#ffe08a", 0.7);
+        g.fillStyle = "#b98334";
+        g.fillRect(16, 7, 32, 50);
+        g.fillStyle = "#fff6da";
+        g.fillRect(19, 10, 26, 44);
+        g.fillStyle = "#8f62b8";
+        g.fillRect(21, 13, 22, 24);
+        g.fillStyle = "#ffe08a";
+        poly(g, [32, 15, 36, 23, 42, 25, 36, 28, 32, 36, 28, 28, 22, 25, 28, 23]);
+        g.fill();
+        g.fillStyle = "#c8994e";
+        g.fillRect(22, 42, 20, 3);
+        g.fillRect(25, 48, 14, 3);
     },
     essence(g) {
         glowDot(g, 32, 32, 34, "#56e0d0", 0.9);
@@ -11204,7 +11465,13 @@ class Game {
             cast: new Signal(null),
             card: new Signal(null),
             news: new Signal(null),
+            path: new Signal(null),
         };
+        this.path = null;
+        this.trackId = null;
+        this.rates = null;
+        this.gmSeen = new Set();
+        this.gmGone = new Set();
         this.cardQ = [];
         this.cardOut = [];
         this.newsQ = [];
@@ -11217,7 +11484,7 @@ class Game {
         this.input = new Input(this);
         this.net = new Net(this);
         this.view = new View(this);
-        this.gm = { ok: false, on: false, god: false };
+        this.gm = { ok: false, god: false, speed: 1, key: null, rates: null };
         this.time = 0;
         this.day = 0.71;
         this.hitStop = 0;
@@ -11267,10 +11534,8 @@ class Game {
         if (k === "online") {
             if (!v)
                 this.net.leave();
-            else if (this.p) {
-                this.gmStop();
+            else if (this.p)
                 this.net.join();
-            }
             this.net.bump();
         }
         this.sig.setVer.bump();
@@ -11301,6 +11566,8 @@ class Game {
             m = null;
         if (m && this.sig.dead.v && m !== "settings")
             return;
+        if (m)
+            this.stopPath();
         this.snd.play(m ? "open" : "click");
         this.sig.modal.set(m);
         this.input.release();
@@ -11311,14 +11578,15 @@ class Game {
         this.sig.ver.bump();
     }
     persist(urgent) {
-        if (this.gm.on)
-            return;
         if (this.c && this.sig.screen.v === "game")
             this.saves.touch(this.c, urgent);
     }
     /* ---- session ---- */
     start(cls, name) {
-        this.gm.on = this.gm.god = false;
+        this.gmCalm();
+        this.path = null;
+        this.sig.path.set(null);
+        this.trackId = null;
         this.snd.unlock();
         this.snd.play("portal");
         let c = this.saves.data.chars[cls];
@@ -11357,7 +11625,8 @@ class Game {
         this.persist(true);
     }
     quit() {
-        this.gmStop();
+        this.gmCalm();
+        this.stopPath();
         this.net.leave();
         this.persist(true);
         this.saves.flush();
@@ -11372,7 +11641,7 @@ class Game {
         this.resetField();
     }
     hydrated(took) {
-        this.gmStop();
+        this.stopPath();
         if (this.sig.screen.v !== "game" || !this.c) {
             this.changed();
             return;
@@ -11504,6 +11773,8 @@ class Game {
         }
         const old = this.s ? this.s.hp : 0;
         this.s = computeStats(this.c, b);
+        if (this.gm.speed !== 1)
+            this.s.speed *= this.gm.speed;
         if (this.p) {
             if (old && this.s.hp !== old)
                 this.p.hp = Math.min(this.s.hp, this.p.hp * (this.s.hp > old ? this.s.hp / old : 1));
@@ -11589,6 +11860,8 @@ class Game {
             this.stepRift(dt);
         if (this.tick % 20 === 0)
             this.manage();
+        if (this.tick % 60 === 0)
+            this.gmTick();
         if (this.tick % 9 === 0)
             this.scan();
         this.chatter(dt);
@@ -11727,7 +12000,10 @@ class Game {
                 this.endShield();
         }
         /* aim */
-        const mv = I.moveVec(), A = I.aimVec(p);
+        const raw = I.moveVec(), mv = this.pathVec(raw);
+        if (p.autoT > 0)
+            p.autoT -= dt;
+        const A = p.autoT > 0 ? { a: p.autoA } : this.path ? null : I.aimVec(p);
         if (A)
             p.aim = A.a;
         else if (hyp(mv.x, mv.y) > 0.1 && p.atk < 0)
@@ -11849,8 +12125,12 @@ class Game {
         }
         if (!p.buf && I.held(0))
             this.tryCast(0);
-        if (I.take("dash"))
+        else
+            this.autoStep(raw);
+        if (I.take("dash")) {
             p.dashBuf = 0.18;
+            this.stopPath();
+        }
         if (p.dashBuf > 0) {
             p.dashBuf -= dt;
             if (this.dash(mv))
@@ -13127,6 +13407,7 @@ class Game {
         this.c.deaths++;
         this.snd.play("death");
         this.fx.shake(0.6);
+        this.stopPath();
         this.slow = 0.9;
         this.slowK = 0.3;
         this.fx.burst(p.x, p.y, 24, 40, "#ff4a4a", { sp: 240 });
@@ -14151,7 +14432,9 @@ Object.assign(Game.prototype, {
             this.fx.ring(e.x, e.y, 30, 380, 0.7, B.col, 24);
             this.slow = 0.35;
             this.slowK = 0.4;
-            const L = this.rift ? ZONE_MOBS[this.world.theme] : ZONE_MOBS[B.zone];
+            const L = this.rift
+                ? ZONE_MOBS[this.world.theme]
+                : ZONE_MOBS[B.zone] || ZONE_MOBS[this.world.zoneAt(e.home.x, e.home.y)] || ZONE_MOBS.woods;
             for (let i = 0; i < 4; i++) {
                 const a = (i / 4) * TAU, x = e.home.x + Math.cos(a) * 240, y = e.home.y + Math.sin(a) * 240;
                 if (this.world.solid(x, y) > 20) {
@@ -14941,12 +15224,13 @@ Object.assign(Game.prototype, {
     },
     drop(e) {
         const c = this.c, L = e.level, big = e.boss ? 30 : e.elite ? 6 : 1, luck = (e.boss ? 0.9 : e.elite ? 0.45 : 0) + (this.rift ? this.rift.tier * 0.04 : 0), gm = (1 + this.s.gold / 100) * (this.s.uniq.gluttony ? 1.5 : 1);
-        if (chance(0.72) || big > 1) {
-            const g = Math.round((4 + L * 2.3) * rnd(0.6, 1.4) * big * gm), n = e.boss ? 9 : e.elite ? 4 : 1;
+        const rn = this.rate(e.boss && e.bd.mvp ? "mvp" : "normal"), ro = this.rate("ore");
+        if (chance(0.72 * rn) || big > 1) {
+            const g = Math.round((4 + L * 2.3) * rnd(0.6, 1.4) * big * gm * (big > 1 ? rn : Math.max(1, 0.72 * rn))), n = e.boss ? 9 : e.elite ? 4 : 1;
             for (let i = 0; i < n; i++)
                 this.toss({ kind: "gold", amt: Math.max(1, Math.round(g / n)) }, e.x, e.y);
         }
-        const min = e.boss ? 2 : e.elite ? 1 : 0, n = e.boss ? (this.rift ? 1 : 4) : e.elite ? (chance(0.45) ? 2 : 1) : chance(e.def.hp > 2 ? 0.27 : 0.15) ? 1 : 0;
+        const min = e.boss ? 2 : e.elite ? 1 : 0, n = this.times(e.boss ? (this.rift ? 1 : 4) : e.elite ? 1.45 : e.def.hp > 2 ? 0.27 : 0.15, rn, e.boss ? 24 : 10);
         for (let i = 0; i < n; i++)
             this.toss({
                 kind: "item",
@@ -14957,9 +15241,10 @@ Object.assign(Game.prototype, {
                     min: e.boss && i === 0 ? 3 : min,
                 }),
             }, e.x, e.y);
-        if (chance(0.09) || big > 1)
-            this.toss({ kind: "mat", mat: pick(["ore", "herb", "essence"]), amt: big > 5 ? irnd(3, 7) : 1 }, e.x, e.y);
-        if (chance(0.05))
+        const nm = this.times(big > 1 ? irnd(3, 7) : 0.09, ro, 300);
+        if (nm)
+            this.toss({ kind: "mat", mat: pick(["ore", "herb", "essence"]), amt: nm }, e.x, e.y);
+        if (chance(0.05 * rn))
             this.toss({ kind: "pot", pot: chance(0.7) ? "hp" : "en", amt: 1 }, e.x, e.y);
         this.cardRoll(e);
     },
@@ -15002,7 +15287,14 @@ Object.assign(Game.prototype, {
             }
             if (p.state === "dead" || o.t < 0.5)
                 continue;
-            const d = hyp(o.x - p.x, o.y - p.y), mag = o.kind === "item" ? 58 : 118;
+            const d = hyp(o.x - p.x, o.y - p.y);
+            if (o.hold) {
+                if (d > 130)
+                    o.hold = false;
+                else
+                    continue;
+            }
+            const mag = o.kind === "item" ? 58 : 118;
             if (d < mag && !(o.kind === "item" && o.full > this.time)) {
                 const k = clamp((mag - d) / mag, 0, 1) * 520 + 90;
                 o.x += ((p.x - o.x) / (d || 1)) * k * dt;
@@ -15026,9 +15318,11 @@ Object.assign(Game.prototype, {
                 else if (o.kind === "pot") {
                     c.pots[o.pot] += o.amt;
                     this.snd.play("loot", 0, 0.6);
-                    this.toast(o.pot === "hp" ? "+1 Health potion" : "+1 Elixir", "mat");
+                    this.toast(`+${o.amt} ${o.pot === "hp" ? "Health potion" : "Elixir"}`, "mat");
                     this.changed();
                 }
+                else if (o.kind === "card")
+                    this.gainCard(o.card);
                 else {
                     if (c.bag.length >= BAG_SIZE) {
                         if (!(o.full > this.time))
@@ -15039,6 +15333,8 @@ Object.assign(Game.prototype, {
                     this.gain(o.item);
                 }
                 L.splice(i, 1);
+                if (o.gid)
+                    this.gmTook(o.gid);
             }
             else if (o.t > 150)
                 L.splice(i, 1);
@@ -15256,12 +15552,13 @@ Object.assign(Game.prototype, {
                 this.fx.burst(g.node.x, g.node.y, 14, 5, g.node.kind === "ore" ? "#9ad8ff" : "#d8b0ff", { sp: 110, s: 6 });
             }
         }
-        /* Once, back in town and out of danger: suggest saving the save link. */
+        /* Once, back in town and out of danger: suggest linking an email. */
         if (this.saves.own &&
             !this.saves.sandbox &&
             z === "hub" &&
             c.level >= 4 &&
             !c.tips.link &&
+            !this.saves.linked() &&
             this.combat <= 0 &&
             !this.sig.modal.v &&
             !this.input.typing &&
@@ -15499,8 +15796,8 @@ Object.assign(Game.prototype, {
         this.persist();
     },
     /* World position the tracked quest points at. */
-    questSpot() {
-        const s = this.story(), q = s || this.c.bounties[0], w = this.world;
+    questSpot(which) {
+        const q = which || (this.trackId && this.questBy(this.trackId)) || this.story() || this.c.bounties[0], w = this.world;
         if (!q || w.kind !== "reach")
             return null;
         const p = this.p;
@@ -15810,6 +16107,11 @@ Object.assign(Game.prototype, {
         if (i < 0)
             return;
         const it = c.bag[i], old = c.gear[it.slot];
+        if (it.broken) {
+            this.toast("It is broken. Brannoc can repair it.", "warn");
+            this.snd.play("deny");
+            return;
+        }
         c.bag = c.bag.filter((x) => x !== it);
         if (old)
             c.bag.splice(i, 0, old);
@@ -15834,7 +16136,7 @@ Object.assign(Game.prototype, {
         for (const s of SLOTS) {
             let best = null, sc = 0;
             for (const it of c.bag)
-                if (it.slot === s) {
+                if (it.slot === s && !it.broken) {
                     const d = compareEquip(c, it), v = d.dps + d.ehp * 0.55;
                     if (v > sc + 0.05) {
                         sc = v;
@@ -15914,7 +16216,7 @@ Object.assign(Game.prototype, {
     /* One refine attempt. Returns what happened, for the forge to show: ok, none, down or brk. */
     refine(id, cat, roll = R()) {
         const it = this.findItem(id);
-        if (!it || (it.up || 0) >= MAX_UP)
+        if (!it || it.broken || (it.up || 0) >= MAX_UP)
             return null;
         const from = it.up || 0, o = refineOdds(it, cat);
         if (!this.pay(refineCost(it, cat)))
@@ -15924,7 +16226,7 @@ Object.assign(Game.prototype, {
             for (const s of SLOTS)
                 if (c.gear[s] && c.gear[s].id === id)
                     c.gear = { ...c.gear, [s]: null };
-            c.bag = c.bag.filter((x) => x.id !== id);
+            c.bag = [...c.bag.filter((x) => x.id !== id), { ...it, broken: true }];
             this.recalc();
         }
         else if (to !== from)
@@ -15934,6 +16236,31 @@ Object.assign(Game.prototype, {
         this.act(what === "ok" ? "forge" : "deny", true);
         this.persist(true);
         return { what, from, to, name: it.name };
+    },
+    /* The least valuable spare copy: same kind of gear, same base, not broken, not worn. */
+    repairDup(it) {
+        const L = this.c.bag.filter((x) => x.id !== it.id && !x.broken && x.slot === it.slot && x.cls === it.cls && x.base === it.base), w = (x) => (x.cards ? x.cards.length * 1e7 : 0) + (x.up || 0) * 1e5 + x.rar * 1e3 + x.ilvl;
+        return L.sort((a, b) => w(a) - w(b))[0] || null;
+    },
+    repair(id, how) {
+        const it = this.findItem(id), dup = it && how === "dup" ? this.repairDup(it) : null;
+        if (!it || !it.broken || (how === "dup" && !dup)) {
+            this.snd.play("deny");
+            return false;
+        }
+        if (!this.pay({
+            gold: repairFee(it),
+            ...(how === "scroll" ? { scroll: 1 } : how === "stone" ? { [refineStone(it)]: repairStones(it) } : {}),
+        }))
+            return false;
+        const o = { ...it };
+        delete o.broken;
+        if (dup)
+            this.c.bag = this.c.bag.filter((x) => x !== dup);
+        this.replaceItem(o);
+        this.toast(`${it.up ? `+${it.up} ` : ""}${it.name} is whole again`, "quest");
+        this.act("forge", true);
+        return true;
     },
     stonePrice(k) {
         return Math.round(STONE_PRICE[k] * (1 + this.c.level * 0.16));
@@ -15953,7 +16280,7 @@ Object.assign(Game.prototype, {
     },
     reforge(id, k) {
         const it = this.findItem(id);
-        if (!it || !it.aff[k] || !this.pay(reforgeCost(it)))
+        if (!it || it.broken || !it.aff[k] || !this.pay(reforgeCost(it)))
             return;
         const aff = it.aff.map((a) => ({ ...a }));
         aff[k] = rollAffix(it.ilvl, it.rar, aff.map((a) => a.k), it.cls);
@@ -16086,6 +16413,7 @@ const MAT_NAME = {
     elunium: "Elunium",
     enriched: "Enriched catalyst",
     hd: "HD catalyst",
+    scroll: "Repair Scroll",
 };
 /* ============================ 10. INPUT ==================================== */
 class Input {
@@ -16125,7 +16453,7 @@ class Input {
                 this.g.setting("zoom", clamp(Math.round(this.g.set.zoom - Math.sign(e.deltaY) * 4), 70, 140));
         }, np);
         /* Safari: stop page bounce, pinch zoom, double-tap zoom and the edge swipe-back. */
-        const inScroll = (t) => t && t.closest && t.closest(".g-scroll, .g-tabs, input, textarea");
+        const inScroll = (t) => t && t.closest && t.closest("[data-modal-scroll], .modal-body, .settings-body, .g-scroll, .g-tabs, input, textarea, select");
         on(document, "touchmove", (e) => {
             if (!inScroll(e.target))
                 e.preventDefault();
@@ -16211,6 +16539,8 @@ class Input {
             this.taps.add("act");
         else if (c === "Tab")
             this.taps.add("tab");
+        else if (c === "KeyR")
+            g.setAuto(!g.c.auto);
         else if (/^Digit[1-6]$/.test(c))
             this.queue = { i: +c[5] - 1 };
     }
@@ -18215,6 +18545,10 @@ Object.assign(Game.prototype, {
             if (z && ZONES[z])
                 this.bossCd[z] = Math.max(this.bossCd[z] || 0, this.time + num(p.cd, 0, 900, 120));
         }
+        else if (p.k === "gm")
+            this.gmTake(p);
+        else if (p.k === "gmt")
+            this.gmGoneBy({ id: m.id, g: p.g });
         else if (p.k === "card")
             this.cardNews({ id: m.id, card: p.card, n: p.n });
         else if (p.k === "engage" && BOSSES[p.boss])
@@ -18457,10 +18791,549 @@ Object.assign(Game.prototype, {
         });
     },
 });
+/* ---- GM: live tools shared with the shard ----
+   The passphrase never leaves the GM's device. It proves itself against a salted hash, and it also derives a signing key.
+   The page carries only the public half, so every client can check a GM message but only the GM can make one.
+   Rates, ground drops, announcements and lair changes from anyone else are ignored. */
+const RATE_CATS = { normal: "Normal Drops", ore: "Ores", card: "Cards", mvp: "MVP Drops" }, RATE_LIFE = 75000, GM_FRESH = 300000, okRate = (v) => (v === null || v === undefined || !isFinite(+v) ? null : clamp(+v, 0.01, 50));
+const rateX = (v) => (v >= 10 ? Math.round(v) : Math.round(v * 100) / 100) + "x", rateText = (r) => !r
+    ? "1x"
+    : [
+        rateX(r.all),
+        ...Object.keys(RATE_CATS)
+            .filter((k) => r[k] !== null && r[k] !== undefined && r[k] !== r.all)
+            .map((k) => `${RATE_CATS[k]} ${rateX(r[k])}`),
+    ].join(", ");
+const b64 = (u) => window.btoa(String.fromCharCode(...new Uint8Array(u))), unb64 = (s) => Uint8Array.from(window.atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)), GM_ALG = { name: "ECDSA", namedCurve: "P-256" }, GM_SIG = { name: "ECDSA", hash: "SHA-256" };
+/* Any item, built to order. Also used to rebuild items that arrive over the network, so nothing odd gets into a bag. */
+function makeGear(o) {
+    const cls = CLASSES[o.cls] ? o.cls : "bladeweaver", slot = SLOTS.includes(o.slot) ? o.slot : "weapon", rar = clamp(Math.round(+o.rar) || 0, 0, 4), it = rollItem({ cls, slot, rar, ilvl: clamp(Math.round(+o.ilvl) || 1, 1, 60) });
+    if (o.base)
+        it.base = cleanText(o.base, 24);
+    if (rar === 4 && UNIQUES[o.uniq] && UNIQUES[o.uniq].slots.includes(slot))
+        it.uniq = o.uniq;
+    if (Array.isArray(o.aff)) {
+        const A = o.aff
+            .filter((a) => a && AFFIXES[a.k] && isFinite(a.v))
+            .slice(0, 6)
+            .map((a) => ({ k: a.k, v: clamp(+a.v, 0, 5000) }));
+        if (A.length || !RARITY[rar].aff)
+            it.aff = A;
+    }
+    it.nm = Number.isInteger(o.nm) ? clamp(o.nm, 0, 11) : slot === "weapon" ? (it.nm & 14) | (o.two ? 1 : 0) : it.nm;
+    it.up = clamp(Math.round(+o.up) || 0, 0, MAX_UP);
+    if (Array.isArray(o.cards) && o.cards.length)
+        it.cards = o.cards;
+    if (o.id)
+        it.id = cleanText(o.id, 40) || it.id;
+    return fixCards(nameItem(it));
+}
+let gmList = null;
+/* Everything that can be spawned. */
+const gmCatalog = () => gmList ||
+    (gmList = [
+        ...CLASS_KEYS.flatMap((cls) => [
+            ...CLASSES[cls].weapons.map((base) => ["weapon", base]),
+            ...["armor", "helm", "boots"].flatMap((s) => CLASSES[cls].wear[s].map((base) => [s, base])),
+            ...["Band", "Signet", "Loop"].map((b) => ["ring", b]),
+        ].map(([slot, base]) => ({
+            id: `g.${cls}.${slot}.${base}`,
+            kind: "gear",
+            cls,
+            slot,
+            base,
+            name: base,
+            sub: `${CLASSES[cls].name} ${SLOT_NAME[slot].toLowerCase()}`,
+        }))),
+        ...["Idol", "Reliquary", "Talisman", "Lantern"].map((base) => ({
+            id: "g.relic." + base,
+            kind: "gear",
+            slot: "relic",
+            base,
+            name: base,
+            sub: "Relic",
+        })),
+        ...Object.keys(UNIQUES).flatMap((u) => UNIQUES[u].slots.map((slot) => ({
+            id: `u.${u}.${slot}`,
+            kind: "gear",
+            slot,
+            uniq: u,
+            name: UNIQUES[u].name,
+            sub: `Legendary ${SLOT_NAME[slot].toLowerCase()}`,
+        }))),
+        ...MATS.map((k) => ({
+            id: "m." + k,
+            kind: "mat",
+            key: k,
+            name: MAT_NAME[k],
+            sub: k === "scroll" ? "Repairs broken gear" : k === "enriched" || k === "hd" ? "Catalyst" : "Ore or material",
+        })),
+        { id: "p.hp", kind: "pot", key: "hp", name: "Health potion", sub: "Consumable" },
+        { id: "p.en", kind: "pot", key: "en", name: "Elixir", sub: "Consumable" },
+        { id: "z", kind: "gold", name: "Zeny", sub: "Currency" },
+        ...Object.keys(CARDS).map((k) => ({
+            id: "c." + k,
+            kind: "card",
+            key: k,
+            name: cardName(k),
+            sub: `${CARD_TAGS[CARDS[k].tag].name} card. ${cardLines(k).join(", ")}`,
+        })),
+    ]);
+Object.assign(Game.prototype, {
+    /* ===== drop rates ===== */
+    rate(k) {
+        const r = this.rates;
+        return !r || Date.now() > r.until ? 1 : r[k] === null || r[k] === undefined ? r.all : r[k];
+    },
+    /* How many times something drops when its base chance is p: 1.45 means one, and 45% for a second. */
+    times(p, r, cap) {
+        const v = p * r;
+        return Math.min(cap, Math.floor(v) + (chance(v % 1) ? 1 : 0));
+    },
+    setRates(r, mine) {
+        const was = rateText(this.rates), now = rateText(r);
+        this.rates = r ? { ...r, until: mine ? Infinity : Date.now() + RATE_LIFE } : null;
+        if (was === now)
+            return;
+        this.say("system", "", r ? `Drop rates are now ${now}.` : "Drop rates are back to normal.");
+        this.toast(r ? `Drop rates: ${now}` : "Drop rates are back to normal", "quest");
+        this.changed();
+    },
+    gmRates(r) {
+        if (!this.gm.ok)
+            return;
+        const all = okRate(r && r.all) || 1, o = { all };
+        let any = all !== 1;
+        for (const k in RATE_CATS) {
+            o[k] = okRate(r && r[k]);
+            if (o[k] !== null && o[k] !== 1)
+                any = true;
+            else if (o[k] === 1 && all !== 1)
+                any = true;
+        }
+        this.gm.rates = any ? o : null;
+        this.setRates(this.gm.rates, true);
+        this.gmSend({ k: "rates", r: this.gm.rates });
+        this.gm.sentAt = Date.now();
+        this.sig.setVer.bump();
+    },
+    gmTick() {
+        if (this.rates && Date.now() > this.rates.until)
+            this.setRates(null);
+        const G = this.gm, N = this.net;
+        if (!G.ok || !G.rates || !N.on || !N.peers.size) {
+            G.who = "";
+            return;
+        }
+        const who = [...N.peers.keys()].sort().join();
+        if (who !== G.who || Date.now() - (G.sentAt || 0) > 20000) {
+            G.who = who;
+            G.sentAt = Date.now();
+            this.gmSend({ k: "rates", r: G.rates });
+        }
+    },
+    /* ===== signed messages ===== */
+    async gmSend(o) {
+        const N = this.net, key = this.gm.key;
+        if (!key || !N.on || !N.peers.size)
+            return false;
+        const b = { ...o, t: Date.now(), n: uid() + Math.floor(R() * 1e9).toString(36), h: N.shard }, d = JSON.stringify(b);
+        this.gmSeen.add(b.n);
+        let s;
+        try {
+            s = b64(await window.crypto.subtle.sign(GM_SIG, key, new TextEncoder().encode(d)));
+        }
+        catch (e) {
+            return false;
+        }
+        return this.gmPost("gm", { d, s });
+    },
+    /* Same two roads as chat: Supabase Realtime, and the relay for anyone Supabase does not reach. */
+    gmPost(k, o) {
+        const N = this.net, m = { id: N.id, ...o };
+        let ok = !!(N.ch && N.ch.live && N.ch.send(k, m));
+        if (N.relay && N.relay.live && (!ok || [...N.peers.values()].some((p) => p.rl && !p.sb)))
+            ok = N.relay.send({ S: { ...m, u: uid(), k } }) || ok;
+        return ok;
+    },
+    async gmTake(p) {
+        const now = Date.now(), d = p && p.d, s = p && p.s;
+        if (typeof d !== "string" || typeof s !== "string" || d.length > 16000 || s.length > 200)
+            return;
+        this.gmIn = (this.gmIn || []).filter((t) => now - t < 10000);
+        if (this.gmIn.length >= 40)
+            return;
+        this.gmIn.push(now);
+        let b;
+        try {
+            const [, , , x, y] = DEFAULT_GM_KEY.split("."), S = window.crypto.subtle;
+            if (!x || !y)
+                return;
+            if (!this.gmPub)
+                this.gmPub = S.importKey("jwk", { kty: "EC", crv: "P-256", x, y }, GM_ALG, false, ["verify"]);
+            if (!(await S.verify(GM_SIG, await this.gmPub, unb64(s), new TextEncoder().encode(d))))
+                return;
+            b = JSON.parse(d);
+        }
+        catch (e) {
+            return;
+        }
+        if (!b || Math.abs(Date.now() - b.t) > GM_FRESH || b.h !== this.net.shard || typeof b.n !== "string" || this.gmSeen.has(b.n))
+            return;
+        this.gmSeen.add(b.n);
+        if (this.gmSeen.size > 400)
+            this.gmSeen.delete(this.gmSeen.values().next().value);
+        if (!this.p)
+            return;
+        if (b.k === "rates") {
+            if (b.t < (this.rateAt || 0))
+                return;
+            this.rateAt = b.t;
+            let r = null;
+            if (b.r && typeof b.r === "object") {
+                r = { all: okRate(b.r.all) || 1 };
+                for (const k in RATE_CATS)
+                    r[k] = okRate(b.r[k]);
+            }
+            this.gm.rates = null;
+            this.setRates(r);
+        }
+        else if (b.k === "note")
+            this.gmNote(b.text, b.n);
+        else if (b.k === "drop")
+            this.gmLand(b, false);
+        else if (b.k === "lair" && ZONE_KEYS.includes(b.z))
+            this.bossCd[b.z] = Math.max(this.bossCd[b.z] || 0, this.time + 600);
+    },
+    gmNote(text, n) {
+        const t = cleanText(text, 140);
+        if (!t)
+            return;
+        this.say("system", "GM", t);
+        this.snd.play("quest");
+        this.showNews({ gm: t, n: n || uid() });
+    },
+    /* ===== things on the ground ===== */
+    gmLand(b, mine) {
+        if (!this.p || (!mine && this.world.kind !== "reach") || !Array.isArray(b.L))
+            return;
+        const x = num(b.x, -9000, 9000), y = num(b.y, -9000, 9000);
+        b.L.slice(0, 20).forEach((q, i) => {
+            if (!q || typeof q !== "object")
+                return;
+            const a = i * 2.4, r = i ? 22 + i * 7 : 0, gid = cleanText(q.g, 40), o = { gid, hold: mine, amt: Math.round(num(q.n, 1, 1e8, 1)) };
+            if (!gid || this.gmGone.has(gid) || this.items.some((z) => z.gid === gid))
+                return;
+            if (q.kind === "gear" && q.it)
+                Object.assign(o, { kind: "item", item: makeGear(q.it) });
+            else if (q.kind === "mat" && MATS.includes(q.key))
+                Object.assign(o, { kind: "mat", mat: q.key });
+            else if (q.kind === "pot" && (q.key === "hp" || q.key === "en"))
+                Object.assign(o, { kind: "pot", pot: q.key });
+            else if (q.kind === "card" && Object.prototype.hasOwnProperty.call(CARDS, q.key))
+                Object.assign(o, { kind: "card", card: q.key, amt: 1 });
+            else if (q.kind === "gold")
+                o.kind = "gold";
+            else
+                return;
+            this.items.push({
+                id: uid(),
+                x: x + Math.cos(a) * r,
+                y: y + Math.sin(a) * r,
+                z: 40,
+                vx: 0,
+                vy: 0,
+                vz: 120,
+                t: 0,
+                ph: R() * TAU,
+                ...o,
+            });
+        });
+        this.sfx("loot", { x, y });
+        this.fx.ring(x, y, 8, 90, 0.5, "#ffd98a", 10);
+    },
+    /* First come, first served: whoever picks it up tells the others to clear it. */
+    gmTook(gid) {
+        this.gmGone.add(gid);
+        if (this.net.on && this.net.peers.size)
+            this.gmPost("gmt", { g: gid });
+    },
+    gmGoneBy(p) {
+        const m = p && this.net.peers.get(p.id), g = cleanText(p && p.g, 40);
+        if (!m || !m.name || !g)
+            return;
+        if (this.gmGone.size > 500)
+            this.gmGone.clear();
+        this.gmGone.add(g);
+        this.items = this.items.filter((o) => o.gid !== g);
+    },
+    /* e: a catalog entry. o: how many, and how gear should look. where: bag or ground. */
+    gmGive(e, o, where) {
+        if (!this.gm.ok || !this.c || !this.p)
+            return false;
+        const c = this.c, n = clamp(Math.round(+o.n) || 1, 1, e.kind === "gear" || (e.kind === "card" && where === "ground") ? 20 : e.kind === "gold" ? 1e8 : 9999), gear = () => makeGear({
+            cls: e.cls || c.cls,
+            slot: e.slot,
+            base: e.base,
+            uniq: e.uniq,
+            rar: e.uniq ? 4 : o.rar,
+            ilvl: o.ilvl,
+            up: o.up,
+            two: o.two,
+            cards: o.cards,
+        });
+        this.gmTouch();
+        if (where === "ground") {
+            const one = (k) => ({ g: uid() + Math.floor(R() * 1e9).toString(36), kind: e.kind, key: e.key, n: k }), L = e.kind === "gear"
+                ? Array.from({ length: n }, () => ({ ...one(1), it: gear() }))
+                : e.kind === "card"
+                    ? Array.from({ length: n }, () => one(1))
+                    : [one(n)], b = { k: "drop", x: Math.round(this.p.x), y: Math.round(this.p.y), L };
+            this.gmLand(b, true);
+            if (this.world.kind === "reach")
+                this.gmSend(b);
+            this.toast(`Dropped ${n > 1 ? n + " x " : ""}${e.name}`, "quest");
+            return true;
+        }
+        if (e.kind === "gear") {
+            const room = Math.min(n, BAG_SIZE - c.bag.length);
+            if (room < 1) {
+                this.toast("Your bag is full", "warn");
+                return false;
+            }
+            c.bag = [...c.bag, ...Array.from({ length: room }, gear)];
+            if (room < n)
+                this.toast(`Only ${room} fit in your bag`, "warn");
+        }
+        else if (e.kind === "mat")
+            c.mats[e.key] += n;
+        else if (e.kind === "pot")
+            c.pots[e.key] += n;
+        else if (e.kind === "gold")
+            c.gold += n;
+        else
+            c.cards = { ...c.cards, [e.key]: Math.min(9999, ((c.cards && c.cards[e.key]) || 0) + n) };
+        this.toast(`+${n} ${e.name}`, "loot");
+        this.act("loot", true);
+        return true;
+    },
+    /* ===== hero and world ===== */
+    /* One backup of the hero as it was, before the first change of a session. */
+    gmTouch() {
+        if (this.gm.saved === this.c.cls)
+            return;
+        this.gm.saved = this.c.cls;
+        this.persist();
+        this.saves.backup("Before GM changes");
+    },
+    gmCalm() {
+        const G = this.gm;
+        if (!G.god && G.speed === 1)
+            return;
+        G.god = false;
+        G.speed = 1;
+        if (this.c)
+            this.recalc();
+    },
+    gmLock() {
+        if (this.gm.rates)
+            this.gmRates(null);
+        const key = this.gm.key;
+        setTimeout(() => {
+            if (this.gm.key === key && !this.gm.ok)
+                this.gm.key = null;
+        }, 1500);
+        this.gmCalm();
+        this.gm.ok = false;
+        this.gm.saved = null;
+        if (this.c)
+            this.persist(true);
+        this.changed();
+        this.sig.setVer.bump();
+        this.toast("GM tools locked", "info");
+    },
+    gmDo(what, v) {
+        const c = this.c, p = this.p;
+        if (!this.gm.ok || !c || !p)
+            return;
+        if (!["god", "speed", "heal", "day"].includes(what))
+            this.gmTouch();
+        if (what === "level") {
+            v = clamp(Math.round(+v) || 1, 1, MAX_LEVEL);
+            const d = v - c.level;
+            c.level = v;
+            c.xp = 0;
+            c.talentPts += d;
+            c.attrPts += d * 3;
+            c.job = Math.min(c.job || 0, jobMax(v));
+            if (c.talentPts < 0) {
+                let n = c.talentPts;
+                for (const k in c.tal)
+                    n += c.tal[k];
+                c.tal = {};
+                c.talentPts = Math.max(0, n);
+            }
+            if (c.attrPts < 0) {
+                let n = c.attrPts;
+                for (const k in c.attr)
+                    n += c.attr[k];
+                c.attr = { str: 0, agi: 0, int: 0, vit: 0 };
+                c.attrPts = Math.max(0, n);
+            }
+        }
+        else if (what === "jobLv") {
+            this.gmDo("level", JOB_LEVEL[c.job || 0] + clamp(Math.round(+v) || 1, 1, 99) - 1);
+            return;
+        }
+        else if (what === "job") {
+            v = clamp(v, 0, 3);
+            if (c.level < JOB_LEVEL[v])
+                this.gmDo("level", JOB_LEVEL[v]);
+            c.job = v;
+            if (v && c.line !== 0 && c.line !== 1)
+                c.line = 0;
+        }
+        else if (what === "line")
+            c.line = v === 1 ? 1 : 0;
+        else if (what === "zeny")
+            c.gold = clamp(Math.floor(+v) || 0, 0, 999999999);
+        else if (what === "heal") {
+            if (p.state === "dead")
+                this.respawn();
+            this.recalc();
+            p.hp = this.s.hp;
+            p.res = 100;
+            p.sta = P_MAXSTA;
+            p.cds.fill(0);
+            p.charges = 2;
+            p.potQ = p.potE = 0;
+        }
+        else if (what === "god")
+            this.gm.god = !!v;
+        else if (what === "speed")
+            this.gm.speed = clamp(+v || 1, 0.5, 5);
+        else if (what === "ways")
+            c.way = { hub: 1, ...Object.fromEntries(ZONE_KEYS.map((z) => [z, 1])) };
+        else if (what === "day")
+            this.day = v;
+        else if (what === "clear") {
+            for (const e of [...this.enemies])
+                if (!e.boss && !e.dead && !e.puppet && hyp(e.x - p.x, e.y - p.y) < 1200) {
+                    e.tagged = false;
+                    this.kill(e, false);
+                }
+        }
+        this.recalc();
+        this.changed();
+        this.net.track();
+        this.persist(true);
+        this.sig.setVer.bump();
+    },
+    /* Spawned enemies join the normal sharing between players: this device runs them, others see and fight them. */
+    gmSpawn(type, o = {}) {
+        const p = this.p;
+        if (!this.gm.ok || !p || p.state === "dead")
+            return false;
+        const lv = clamp(Math.round(+o.level) || this.c.level, 1, MAX_LEVEL + 2), n = clamp(Math.round(+o.n) || 1, 1, 12), B = BOSSES[type], no = (t) => {
+            this.toast(t, "warn");
+            return false;
+        }, at = (a, r) => {
+            let x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r;
+            for (let i = 0; i < 14 && this.world.solid(x, y) < 18; i++) {
+                x = lerp(x, p.x, 0.15);
+                y = lerp(y, p.y, 0.15);
+            }
+            return { x, y };
+        };
+        if (B) {
+            if (this.enemies.some((e) => e.boss && !e.dead))
+                return no("Another boss is already here");
+            const q = at(p.aim, 240), e = this.makeBoss(type, q.x, q.y, lv, {});
+            if (this.world.kind === "reach" && ZONE_KEYS.includes(B.zone)) {
+                this.bossCd[B.zone] = this.time + 600;
+                this.gmSend({ k: "lair", z: B.zone });
+            }
+            this.say("system", "", `GM summoned ${e.name}.`);
+            this.sfx("roar", e);
+            return e;
+        }
+        if (!ENEMIES[type])
+            return false;
+        const gk = "g" + uid().slice(-8) + Math.floor(R() * 1e6).toString(36), z = this.world.zoneAt(p.x, p.y), L = [];
+        for (let i = 0; i < n; i++) {
+            const q = at(p.aim + (i - (n - 1) / 2) * 0.35, 170 + (i % 3) * 26);
+            L.push(this.makeEnemy(type, q.x, q.y, lv, { id: `${gk}.${i}`, gk: this.rift ? null : gk, elite: !!o.elite, zone: z, pack: gk }));
+        }
+        return L[0];
+    },
+    gmGo(to) {
+        const p = this.p;
+        if (!this.gm.ok || !p)
+            return;
+        if (p.state === "dead")
+            this.respawn();
+        this.combat = 0;
+        this.stopPath();
+        const [k, v] = to.split(":");
+        if (k === "mvp" || k === "rift") {
+            if (this.rift)
+                this.leaveRift(true);
+            if (k === "mvp")
+                this.enterMvp(v, true);
+            else
+                this.enterRift(clamp(Math.round(+v) || 1, 1, 50));
+            return;
+        }
+        if (this.rift)
+            this.leaveRift(true);
+        const w = this.world, b = k === "boss" ? w.boss[v] : null, l = b && hyp(b.x, b.y), s = b ? { x: b.x * (1 - 470 / l), y: b.y * (1 - 470 / l) } : v === "hub" ? w.spawn : { x: w.way[v].x, y: w.way[v].y + 40 };
+        p.x = p.px = s.x;
+        p.y = p.py = s.y;
+        p.vx = p.vy = 0;
+        p.inv = Math.max(p.inv, 1.5);
+        for (const q of p.cape) {
+            q.x = p.x;
+            q.y = p.y;
+        }
+        this.arrive = this.time;
+        this.net.force = true;
+        this.bots = this.bots.filter((q) => hyp(q.x - p.x, q.y - p.y) < 1500);
+        this.view.snap();
+        this.sig.modal.set(null);
+        this.snd.play("portal");
+        this.fx.ring(p.x, p.y, 10, 130, 0.6, "#ffd98a", 14);
+    },
+});
+{
+    const msg = Net.prototype.message;
+    Net.prototype.message = function (e, p) {
+        if (e === "gm") {
+            this.g.gmTake(p);
+            return;
+        }
+        if (e === "gmt") {
+            this.g.gmGoneBy(p);
+            return;
+        }
+        return msg.call(this, e, p);
+    };
+}
+/* A boss a GM placed lives where it was placed, not in its usual lair. */
+{
+    const take = Net.prototype.takeGroup;
+    Net.prototype.takeGroup = function (m, x) {
+        take.call(this, m, x);
+        if (!x || !Array.isArray(x.b) || !Array.isArray(x.c))
+            return;
+        const e = this.find("boss." + x.b[0]), hx = num(x.c[0], -9000, 9000), hy = num(x.c[1], -9000, 9000);
+        if (e && e.puppet === m.id && hyp(e.home.x - hx, e.home.y - hy) > 60)
+            e.home = { x: hx, y: hy };
+    };
+}
 /* ---- MVP dungeons, card drops, and card news for everyone in the shard ---- */
 Object.assign(Game.prototype, {
     /* A dungeon is a short solo rift with its own MVP at the end. */
-    enterMvp(id) {
+    enterMvp(id, free) {
         const d = MVP_DUNGEONS.find((x) => x.id === id), c = this.c, p = this.p, no = (t) => {
             this.toast(t, "warn");
             this.snd.play("deny");
@@ -18470,12 +19343,14 @@ Object.assign(Game.prototype, {
             return false;
         if (p.state === "dead")
             return no("You can't enter right now");
+        if (free)
+            this.combat = 0;
         if (this.combat > 0)
             return no("You can't enter while in combat");
-        if (c.level < d.lv)
+        if (!free && c.level < d.lv)
             return no(`You need Base Lv ${d.lv}`);
         const left = mvpLeft(c, d);
-        if (left > 0)
+        if (!free && left > 0)
             return no(`${BOSSES[id].name.split(",")[0]} returns in ${mmss(left)}`);
         const sel = c.rift.sel;
         this.enterRift(1);
@@ -18519,7 +19394,7 @@ Object.assign(Game.prototype, {
     },
     /* One roll per kill you earned. MVP rolls are shown, so a near miss is not a mystery. */
     cardRoll(e, roll = R()) {
-        const id = e.type, rate = CARD_RATE(e);
+        const id = e.type, rate = Math.min(1, CARD_RATE(e) * this.rate(e.boss && e.bd.mvp ? "mvp" : "card"));
         if (!CARDS[id] || e.add)
             return false;
         const hit = roll < rate;
@@ -18551,7 +19426,7 @@ Object.assign(Game.prototype, {
         this.cardQ.push({ id, n });
         if (!this.sig.card.v)
             this.nextCard();
-        if (this.net.on && !this.gm.on) {
+        if (this.net.on) {
             this.cardOut.push({ card: id, n, at: Date.now() });
             this.sendCards();
         }
@@ -18632,7 +19507,7 @@ Object.assign(Game.prototype, {
     /* Puts a card into a socket for good. */
     socketCard(id, itemId) {
         const it = this.findItem(itemId), c = this.c;
-        if (!it || !(c.cards && c.cards[id] > 0) || !cardFits(id, it) || freeSockets(it) < 1) {
+        if (!it || !(c.cards && c.cards[id] > 0) || it.broken || !cardFits(id, it) || freeSockets(it) < 1) {
             this.snd.play("deny");
             return false;
         }
@@ -18655,6 +19530,325 @@ Net.prototype.message = function (e, p) {
     }
     return netMessage.call(this, e, p);
 };
+/* ---- Auto-attack, and walking to a quest by itself ---- */
+const WALK_CELL = 48, WALK_N = 220, AUTO_REACH = { bladeweaver: 84, pyromancer: 460, shadowstalker: 390 };
+Object.assign(Game.prototype, {
+    setAuto(on) {
+        const c = this.c;
+        if (!c)
+            return;
+        c.auto = !!on;
+        this.snd.play("click");
+        this.toast(on ? "Auto-attack on" : "Auto-attack off", "info");
+        this.changed();
+        this.persist(true);
+    },
+    /* Basic attacks only, at the nearest enemy in reach. Moving, dodging, casting, stealth and gathering all come first. */
+    autoStep(raw) {
+        const p = this.p, c = this.c;
+        if (hyp(raw.x, raw.y) > 0.1 || p.state !== "idle") {
+            p.autoHold = this.time + 0.2;
+            return;
+        }
+        if (!c.auto ||
+            this.path ||
+            p.buf ||
+            p.gcd > 0 ||
+            p.cds[0] > 0 ||
+            p.dashBuf > 0 ||
+            (p.autoHold || 0) > this.time ||
+            this.buffs.vanish ||
+            this.gathering)
+            return;
+        const reach = AUTO_REACH[c.cls];
+        let b = null, m = reach;
+        for (const e of this.enemies) {
+            if (!this.alive(e) || e.hidden)
+                continue;
+            this.parts(e, (x, y, r) => {
+                const d = hyp(x - p.x, y - p.y) - r;
+                if (d < m) {
+                    m = d;
+                    b = { e, x, y };
+                }
+                return false;
+            });
+        }
+        if (!b)
+            return;
+        const lead = clamp(m / 700, 0, 0.4), a = Math.atan2(b.y + (b.e.vy || 0) * lead - p.y, b.x + (b.e.vx || 0) * lead - p.x);
+        p.autoA = a;
+        p.autoT = 0.28;
+        if (!this.target())
+            this.setTarget(b.e);
+        this.tryCast(0, { a, k: 1 });
+    },
+    /* ===== walking to a quest ===== */
+    questBy(key) {
+        return key === "story" ? this.story() : this.c.bounties.find((b) => b.id === key) || null;
+    },
+    goQuest(key) {
+        const q = this.c && this.questBy(key);
+        if (!q || !this.p)
+            return;
+        this.trackId = key;
+        this.view.qs = null;
+        if (this.path && this.path.key === key) {
+            this.stopPath("Stopped");
+            return;
+        }
+        const no = (t) => {
+            this.toast(t, "warn");
+            this.snd.play("deny");
+        };
+        if (this.p.state === "dead" || this.sig.dead.v)
+            return no("You can't do that right now");
+        if (this.world.kind !== "reach")
+            return no("Leave the rift first");
+        this.stopPath();
+        this.path = { key, id: q.id, have: this.questHave(key), pts: [], i: 0, goal: null, at: 0, stuck: 0, x: this.p.x, y: this.p.y, t: 0 };
+        if (!this.replan()) {
+            this.stopPath();
+            return no("There is no way there from here");
+        }
+        if (!this.path)
+            return;
+        this.sig.path.set(key);
+        this.snd.play("click");
+        this.input.release();
+        this.toast(`Heading to: ${q.title}`, "quest");
+    },
+    questHave(key) {
+        const q = this.questBy(key);
+        return !q ? -1 : key === "story" ? this.c.storyHave : q.have;
+    },
+    stopPath(why) {
+        if (!this.path)
+            return;
+        this.path = null;
+        this.sig.path.set(null);
+        if (why)
+            this.toast(why, "info");
+    },
+    arriveAt(q, s) {
+        if (q.kind === "craft" || q.kind === "dungeon")
+            return 74;
+        if (s.boss && s.home)
+            return 300;
+        if (s.def)
+            return Math.min(230, AUTO_REACH[this.c.cls] * 0.85);
+        if (q.kind === "boss")
+            return 340;
+        if (s.kind === "ore" || s.kind === "herb")
+            return 46;
+        return 70;
+    },
+    walkable(x, y) {
+        const w = this.world, G = w.walkG || (w.walkG = new Int8Array(WALK_N * WALK_N)), i = Math.floor(x / WALK_CELL) + WALK_N / 2, j = Math.floor(y / WALK_CELL) + WALK_N / 2;
+        if (i < 0 || j < 0 || i >= WALK_N || j >= WALK_N)
+            return false;
+        const k = j * WALK_N + i;
+        if (!G[k])
+            G[k] = w.solid(x, y) > 20 ? 1 : 2;
+        return G[k] === 1 && !this.bumps(x, y, 14);
+    },
+    bumps(x, y, pad) {
+        const L = this.world.collidersAt(x, y);
+        if (L)
+            for (const c of L)
+                if (hyp(c.x - x, c.y - y) < c.r + pad)
+                    return true;
+        return false;
+    },
+    clearLine(a, b) {
+        const d = hyp(b.x - a.x, b.y - a.y), n = Math.ceil(d / 18);
+        for (let i = 1; i <= n; i++) {
+            const x = lerp(a.x, b.x, i / n), y = lerp(a.y, b.y, i / n);
+            if (this.world.solid(x, y) < 15 || this.bumps(x, y, 11))
+                return false;
+        }
+        return true;
+    },
+    /* A* over a coarse grid. Terrain answers are remembered; trees and buildings are checked live. */
+    route(a, b) {
+        const N = WALK_N, H = N / 2, C = WALK_CELL, mid = (k) => ({ x: ((k % N) - H + 0.5) * C, y: (Math.floor(k / N) - H + 0.5) * C }), cell = (q) => clamp(Math.floor(q.y / C) + H, 0, N - 1) * N + clamp(Math.floor(q.x / C) + H, 0, N - 1), free = (k) => {
+            const m = mid(k);
+            return this.walkable(m.x, m.y) && !(this.path && this.path.bad && this.path.bad.has(k));
+        };
+        const s = cell(a);
+        let e = cell(b);
+        if (!free(e)) {
+            let best = -1, bd = 1e9;
+            const m0 = mid(e);
+            for (let j = -5; j <= 5; j++)
+                for (let i = -5; i <= 5; i++) {
+                    const k = e + j * N + i;
+                    if (k < 0 || k >= N * N || !free(k))
+                        continue;
+                    const m = mid(k), d = hyp(m.x - m0.x, m.y - m0.y);
+                    if (d < bd) {
+                        bd = d;
+                        best = k;
+                    }
+                }
+            if (best < 0)
+                return null;
+            e = best;
+        }
+        if (s === e)
+            return [mid(e)];
+        const g = new Float32Array(N * N).fill(1e9), from = new Int32Array(N * N).fill(-1), done = new Uint8Array(N * N), heap = [], ex = e % N, ey = Math.floor(e / N), h = (k) => {
+            const dx = Math.abs((k % N) - ex), dy = Math.abs(Math.floor(k / N) - ey);
+            return Math.max(dx, dy) + 0.414 * Math.min(dx, dy);
+        };
+        const push = (f, k) => {
+            let i = heap.length;
+            heap.push([f, k]);
+            while (i) {
+                const p = (i - 1) >> 1;
+                if (heap[p][0] <= heap[i][0])
+                    break;
+                [heap[p], heap[i]] = [heap[i], heap[p]];
+                i = p;
+            }
+        }, pop = () => {
+            const r = heap[0], l = heap.pop();
+            if (heap.length) {
+                heap[0] = l;
+                let i = 0;
+                for (;;) {
+                    let c = i * 2 + 1;
+                    if (c >= heap.length)
+                        break;
+                    if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0])
+                        c++;
+                    if (heap[i][0] <= heap[c][0])
+                        break;
+                    [heap[c], heap[i]] = [heap[i], heap[c]];
+                    i = c;
+                }
+            }
+            return r[1];
+        };
+        g[s] = 0;
+        push(h(s), s);
+        while (heap.length) {
+            const k = pop();
+            if (done[k])
+                continue;
+            done[k] = 1;
+            if (k === e) {
+                const L = [];
+                for (let q = e; q !== s && q >= 0; q = from[q])
+                    L.push(mid(q));
+                return L.reverse();
+            }
+            const x = k % N;
+            for (let j = -1; j <= 1; j++)
+                for (let i = -1; i <= 1; i++) {
+                    if ((!i && !j) || x + i < 0 || x + i >= N)
+                        continue;
+                    const q = k + j * N + i;
+                    if (q < 0 || q >= N * N || done[q] || !free(q) || (i && j && (!free(k + i) || !free(k + j * N))))
+                        continue;
+                    const v = g[k] + (i && j ? 1.414 : 1);
+                    if (v < g[q]) {
+                        g[q] = v;
+                        from[q] = k;
+                        push(v + h(q), q);
+                    }
+                }
+        }
+        return null;
+    },
+    replan() {
+        const P = this.path, q = P && this.questBy(P.key), s = q && this.questSpot(q);
+        if (!s)
+            return false;
+        P.spot = s;
+        P.goal = { x: s.x, y: s.y };
+        if (hyp(s.x - this.p.x, s.y - this.p.y) <= this.arriveAt(q, s)) {
+            this.pathDone(q, s);
+            return true;
+        }
+        const L = this.route(this.p, s);
+        if (!L)
+            return false;
+        P.pts = L;
+        P.i = 0;
+        return true;
+    },
+    pathDone(q, s) {
+        if (s.def)
+            this.setTarget(s);
+        this.stopPath(q.kind === "craft" ? "Brannoc is right here" : q.kind === "dungeon" ? "The Rift Portal is right here" : "You are there");
+    },
+    /* What the legs should do this step. Any movement by the player ends it at once. */
+    pathVec(raw) {
+        const P = this.path;
+        if (!P)
+            return raw;
+        const p = this.p;
+        if (hyp(raw.x, raw.y) > 0.1) {
+            this.stopPath();
+            return raw;
+        }
+        if (this.sig.modal.v || p.state === "dead" || this.world.kind !== "reach" || this.gathering) {
+            this.stopPath();
+            return raw;
+        }
+        const q = this.questBy(P.key);
+        if (!q || q.id !== P.id) {
+            this.stopPath();
+            return raw;
+        }
+        P.t += STEP;
+        if (P.t - P.at > 0.4) {
+            P.at = P.t;
+            const s = this.questSpot(q);
+            if (!s) {
+                this.stopPath("There is nothing to walk to right now");
+                return raw;
+            }
+            if (hyp(s.x - p.x, s.y - p.y) <= this.arriveAt(q, s)) {
+                this.pathDone(q, s);
+                return raw;
+            }
+            if (hyp(p.x - P.x, p.y - P.y) < 14 && p.state === "idle" && p.atk < 0) {
+                P.stuck++;
+                const n = P.pts[P.i];
+                if (n)
+                    (P.bad || (P.bad = new Set())).add((Math.floor(n.y / WALK_CELL) + WALK_N / 2) * WALK_N + Math.floor(n.x / WALK_CELL) + WALK_N / 2);
+                if (P.stuck > 6) {
+                    this.stopPath("Something is in the way");
+                    return raw;
+                }
+                if (!this.replan()) {
+                    P.bad = null;
+                }
+            }
+            else
+                P.stuck = Math.max(0, P.stuck - 0.25);
+            P.x = p.x;
+            P.y = p.y;
+            if (this.path && (hyp(s.x - P.goal.x, s.y - P.goal.y) > 120 || P.i >= P.pts.length) && !this.replan()) {
+                this.stopPath("There is no way there from here");
+                return raw;
+            }
+            if (!this.path)
+                return raw;
+            for (let k = Math.min(P.pts.length - 1, P.i + 9); k > P.i; k--)
+                if (this.clearLine(p, P.pts[k])) {
+                    P.i = k;
+                    break;
+                }
+        }
+        while (P.i < P.pts.length && hyp(P.pts[P.i].x - p.x, P.pts[P.i].y - p.y) < 24)
+            P.i++;
+        const n = P.pts[P.i] || P.goal, dx = n.x - p.x, dy = n.y - p.y, l = hyp(dx, dy) || 1;
+        return { x: dx / l, y: dy / l };
+    },
+});
 /* ============================ 11. RENDERER =================================
    Order per frame: parallax void, ground, ground effects, cast shadows, y-sorted
    scene, light map (multiply), emissive pass (additive), bloom, fog and weather,
@@ -19824,7 +21018,7 @@ class View {
     loot(c, o) {
         const y = o.y * TILT - o.z - 11 - Math.sin(this.time * 2.6 + o.ph) * 2.4, r = o.kind === "item" ? 15 : 9, im = o.kind === "item"
             ? iconCanvas(itemIconKey(o.item), RARITY[o.item.rar].color)
-            : iconCanvas(o.kind === "gold" ? "gold" : o.kind === "mat" ? o.mat : o.pot);
+            : iconCanvas(o.kind === "gold" ? "gold" : o.kind === "mat" ? o.mat : o.kind === "card" ? "card" : o.pot);
         c.drawImage(im, o.x - r, y - r, r * 2, r * 2);
     }
     chest(c, h) {
@@ -20864,6 +22058,8 @@ class View {
         }
         if (g.tick % 20 === 0 || !this.qs)
             this.qs = g.questSpot();
+        if (g.path && !g.sig.modal.v)
+            this.drawPath(c, px, py);
         const q = this.qs;
         if (!q || g.sig.modal.v || g.p.state === "dead" || g.rift) {
             if (g.rift)
@@ -21402,6 +22598,42 @@ const ETOP = {
     stalker: 92,
     golem: 136,
 };
+/* ---- the trail to a quest ---- */
+Object.assign(View.prototype, {
+    /* Dotted trail to follow and a gold marker on the target. */
+    drawPath(c, px, py) {
+        const P = this.g.path;
+        if (!P || !P.goal)
+            return;
+        const L = [{ x: px, y: py }, ...P.pts.slice(P.i), P.goal];
+        c.save();
+        c.lineCap = "round";
+        c.setLineDash([2, 15]);
+        c.lineDashOffset = -this.time * 34;
+        for (const [w, s] of [
+            [8, "rgba(70,40,22,.55)"],
+            [4.6, "#ffe08a"],
+        ]) {
+            c.lineWidth = w;
+            c.strokeStyle = s;
+            c.beginPath();
+            L.forEach((q, i) => c[i ? "lineTo" : "moveTo"](q.x, q.y * TILT));
+            c.stroke();
+        }
+        c.restore();
+        const s = P.spot && P.spot.x !== undefined ? P.spot : P.goal;
+        if (!this.vis(s.x, s.y, 120))
+            return;
+        this.flat(c, Art.rune("#ffd766", 1), s.x, s.y, 62, this.time * 1.4, 0.95);
+        const y = s.y * TILT - (s.h || 40) - 34 + Math.sin(this.time * 5) * 6;
+        c.fillStyle = "#ffd766";
+        c.strokeStyle = INK;
+        c.lineWidth = 3;
+        poly(c, [s.x - 12, y - 14, s.x + 12, y - 14, s.x, y + 6]);
+        c.stroke();
+        c.fill();
+    },
+});
 const mistSpr = (col) => Art.get("mist" + col, () => {
     const c = mkCanvas(192, 192), g = c.getContext("2d");
     g.drawImage(fogSpr(col), 0, 0);
@@ -21939,13 +23171,13 @@ const CSS = `
 .g-chat .hd button{font-size:13px;color:var(--mut);padding:3px 9px;border-radius:4px;background:rgba(64,43,30,.6);border:1px solid rgba(214,168,92,.16)}
 .g-chat .in{display:flex;gap:6px;margin-top:5px}.g-chat .in .g-in{height:34px}
 /* modal */
-.g-mod{position:absolute;inset:0;display:grid;grid-template-rows:minmax(0,1fr);place-items:center;padding:calc(12px + var(--st)) calc(12px + var(--sr)) calc(12px + var(--sb)) calc(12px + var(--sl));background:rgba(66,44,36,.5);z-index:20}
-.g-win{width:min(var(--w,860px),100%);max-height:calc(100vh - var(--st) - var(--sb) - 24px);max-height:calc(100dvh - var(--st) - var(--sb) - 24px);display:flex;flex-direction:column;overflow:hidden;animation:gwin .16s both}
+.g-mod{position:absolute;inset:0;display:grid;grid-template-rows:minmax(0,1fr);place-items:center;padding:calc(8px + var(--st)) calc(12px + var(--sr)) calc(8px + var(--sb)) calc(12px + var(--sl));background:rgba(66,44,36,.5);z-index:20}
+.g-win{width:min(var(--w,860px),100%);max-height:calc(100vh - var(--st) - var(--sb) - 16px);max-height:calc(100dvh - var(--st) - var(--sb) - 16px);touch-action:pan-y;display:flex;flex-direction:column;overflow:hidden;animation:gwin .16s both}
 @keyframes gwin{from{opacity:0;transform:scale(.975)}}
 .g-win>header{flex:none;display:flex;align-items:center;gap:12px;padding:11px 12px 9px 18px;border-bottom:1px solid var(--ln)}
 .g-win>header h2{font-size:30px;color:#ffe6bd;flex:1}
 .g-win>header .x{width:40px;height:40px;border-radius:6px;font-size:22px;color:#e8d3a2;border:1px solid var(--ln)}
-.g-body{flex:1 1 auto;min-height:0;padding:14px 18px calc(20px + var(--sb));overflow-x:hidden}
+.g-body{flex:1 1 auto;min-height:0;height:100%;padding:14px 18px calc(24px + var(--sb));overflow-x:hidden}
 .g-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .g-h{font-size:21px!important;color:#ffd98a;margin-bottom:7px!important}
 .g-mut{color:var(--mut);font-size:14.5px}
@@ -22052,6 +23284,18 @@ const CSS = `
 @keyframes gnews{0%{opacity:0;transform:translate(-20%,0)}8%{opacity:1;transform:translate(-50%,0)}92%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-80%,0)}}
 @media(max-width:760px){.g-news{top:calc(318px + var(--st));font-size:15px;padding:5px 14px 6px}}
 @media(max-height:520px){.g-news{top:calc(62px + var(--st))}.g-reveal{padding-top:calc(12px + var(--st))}.g-reveal .in{display:grid;grid-template-columns:auto auto;gap:0 22px;align-items:center}.g-reveal .g-cf{grid-row:1/3;width:230px;padding:8px}.g-reveal .g-cf canvas{height:120px;object-fit:cover}.g-reveal .k{align-self:end}.g-reveal .h{align-self:start}}
+/* sideways phones: slim header so the rows get the room */
+@media(max-height:520px){.g-win>header{padding:5px 10px 4px 16px}.g-win>header h2{font-size:24px}.g-win>header .x{width:38px;height:38px}.g-tabs{padding:5px 16px 0}.g-tabs button{padding:6px 12px}}
+.g-it.brk{filter:saturate(.35)}.g-it.brk::after,.g-brk{font:800 11px/1.3 "Alegreya Sans",sans-serif;letter-spacing:.4px;color:#fff;background:#a8322a}.g-it.brk::after{content:"BROKEN";position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center}.g-brk{display:inline-block;padding:1px 8px;border-radius:8px;margin:4px 0;font-size:13px}.g-win .g-it.brk{background:#e6bcb0!important;border-color:#a8322a!important}
+/* quests you can tap, auto-attack, GM */
+.g-track .g-qh{display:flex;justify-content:space-between;width:100%;font-size:13px;font-weight:700;color:#e3d1ae;padding:0 0 3px}.g-track .g-qh i{font-style:normal;color:#ffdf9a}.g-track .g-q{display:block;width:100%;text-align:left;padding:5px 6px 6px;margin:3px -6px 0;width:calc(100% + 12px);border-radius:6px;border:1px solid transparent}.g-track .g-q:hover,.g-track .g-q:focus-visible{background:rgba(255,226,150,.14)}.g-track .g-q.on{background:rgba(255,214,102,.24);border-color:#ffd766}.g-track .g-q.on p span{color:#ffe7a8}
+.g-rate{color:#ffe08a!important;font-size:14px}
+.g-auto{display:grid!important;place-items:center;font:800 13px "Alegreya Sans",sans-serif!important;color:#e3d1ae!important}.g-slot.g-auto span{margin-top:12px}.g-auto.on{background:radial-gradient(#ffe39a,#d9922e)!important;color:#40260f!important;border-color:#fff0c4!important;box-shadow:0 0 12px rgba(255,214,120,.8);opacity:1}
+.g-news.gm{border-color:#a8322a;background:linear-gradient(90deg,#ffe0d2,#fffaf2,#ffe0d2)}
+.g-gm{display:grid;gap:18px}.g-gm section{padding-top:12px;border-top:1px solid var(--ln)}.g-gmt{display:flex;flex-wrap:wrap;gap:9px;align-items:center}.g-gmt .g-mut{flex:1}.g-live{padding:3px 11px 4px;border-radius:12px;background:#a8322a;color:#fff6ec;font-size:14px;letter-spacing:.4px}
+.g-gmr{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.g-num{display:block;flex:1 1 96px;min-width:0;margin:0!important}.g-num span{display:block;font-size:13.5px;margin-bottom:2px;font-weight:700}.g-num .g-in{width:100%}.g-gmr .g-btn{min-height:40px}
+.g-cat{max-height:210px;border:1px solid var(--ln);border-radius:7px;background:#fffaf0}.g-cat button{display:block;width:100%;text-align:left;padding:7px 11px;border-bottom:1px solid rgba(150,104,50,.18);touch-action:pan-y}.g-cat button.on{background:#fbe0a2}.g-cat small{display:block;color:var(--mut);font-size:13px}
+@media(max-height:520px){.touch .g-rate{display:none}}
 `;
 /* ---- small shared pieces ---- */
 const PATHS = {
@@ -22315,11 +23559,11 @@ function UnitFrame({ g }) {
                 React.createElement("span", null,
                     fmt(c.gold),
                     " Zeny")),
-            React.createElement("button", { className: "g-job" + (g.gm.on ? " gm" : nextJob(c) ? " on" : ""), onClick: () => {
-                    if (g.gm.on)
+            React.createElement("button", { className: "g-job" + (g.gm.ok ? " gm" : nextJob(c) ? " on" : ""), onClick: () => {
+                    if (g.gm.ok)
                         g.setTab = "gm";
-                    g.modal(g.gm.on ? "settings" : "char");
-                } }, g.gm.on ? ("GM test copy, not saving") : (React.createElement(React.Fragment, null,
+                    g.modal(g.gm.ok ? "settings" : "char");
+                } }, g.gm.ok ? ("LIVE GM ACTIVE") : (React.createElement(React.Fragment, null,
                 React.createElement(JobIcon, { n: c.job ? jobLine(c).icon : "novice" }),
                 jobReady(c) || jobName(c)))),
             React.createElement("div", { className: "g-bar" },
@@ -22439,7 +23683,7 @@ function drawMini(g, cv) {
 }
 function Tracker({ g }) {
     useSignal(g.sig.ver);
-    const rift = useSignal(g.sig.rift), t = useRef(null), [open, setOpen] = useState(true);
+    const rift = useSignal(g.sig.rift), path = useSignal(g.sig.path), t = useRef(null), [open, setOpen] = useState(true);
     useHud(g, () => {
         if (t.current && g.rift) {
             const r = g.rift;
@@ -22470,36 +23714,34 @@ function Tracker({ g }) {
             !rift.done && (React.createElement("div", { className: "g-prog" },
                 React.createElement("i", { style: { width: rift.pct + "%" } }))),
             rift.aff.length > 0 && (React.createElement("p", { className: "g-mut", style: { marginTop: 5 } }, rift.aff.map((a) => RIFT_AFFIXES[a].name).join(", ")))));
-    const s = g.story(), verb = { kill: "Defeated", collect: "Gathered", bounty: "Elites", dungeon: "Rifts cleared", boss: "Defeated", craft: "Upgraded" };
-    return (React.createElement("button", { className: "g-track", style: { textAlign: "left" }, onClick: () => setOpen(!open), "aria-expanded": open },
-        s ? (React.createElement("div", null,
-            React.createElement("h3", null, s.title),
-            open && (React.createElement("p", null,
-                React.createElement("span", null, s.kind === "craft"
-                    ? "Refine gear at the forge"
-                    : s.kind === "dungeon"
-                        ? "Clear a Mythic Rift"
-                        : s.kind === "boss"
-                            ? BOSSES[s.target].name.split(",")[0]
-                            : s.kind === "bounty"
-                                ? "Elites, " + ZONES[s.zone].name
-                                : s.kind === "collect"
-                                    ? MAT_NAME[s.target]
-                                    : ENEMIES[s.target].plural),
-                React.createElement("b", null,
-                    c.storyHave,
-                    "/",
-                    s.need))))) : (React.createElement("div", null,
-            React.createElement("h3", null, "The Reach is yours"),
-            open && React.createElement("p", null, "Take bounties and push rifts"))),
-        open &&
-            c.bounties.map((b) => (React.createElement("div", { key: b.id },
-                React.createElement("p", null,
-                    React.createElement("span", null, b.title),
-                    React.createElement("b", null,
-                        b.have,
-                        "/",
-                        b.need)))))));
+    const s = g.story();
+    const on = path, row = (key, title, line, have, need) => (React.createElement("button", { key: key, className: "g-q" + (on === key ? " on" : ""), "aria-pressed": on === key, "aria-label": `${title}, ${have} of ${need}. ${on === key ? "Stop walking" : "Walk there"}`, onClick: () => g.goQuest(key) },
+        React.createElement("h3", null, title),
+        React.createElement("p", null,
+            React.createElement("span", null, on === key ? "On the way. Tap to stop" : line),
+            React.createElement("b", null,
+                have,
+                "/",
+                need))));
+    return (React.createElement("div", { className: "g-track" },
+        React.createElement("button", { className: "g-qh", onClick: () => setOpen(!open), "aria-expanded": open },
+            React.createElement("span", null, "Quests"),
+            React.createElement("i", null, open ? "Hide" : "Show")),
+        open && (React.createElement(React.Fragment, null,
+            s ? (row("story", s.title, s.kind === "craft"
+                ? "Refine gear at the forge"
+                : s.kind === "dungeon"
+                    ? "Clear a Mythic Rift"
+                    : s.kind === "boss"
+                        ? BOSSES[s.target].name.split(",")[0]
+                        : s.kind === "bounty"
+                            ? "Elites, " + ZONES[s.zone].name
+                            : s.kind === "collect"
+                                ? MAT_NAME[s.target]
+                                : ENEMIES[s.target].plural, c.storyHave, s.need)) : (React.createElement("div", null,
+                React.createElement("h3", null, "The Reach is yours"),
+                React.createElement("p", null, "Take bounties and push rifts"))),
+            c.bounties.map((b) => row(b.id, b.title, ZONES[b.zone] ? ZONES[b.zone].name : "Lanternrest", b.have, b.need))))));
 }
 function RightCol({ g, touch }) {
     const mm = useRef(null), zone = useSignal(g.sig.zone), n = useRef(0);
@@ -22533,6 +23775,10 @@ function RightCol({ g, touch }) {
         zone && (React.createElement("div", { className: "g-zone", style: { color: zone.color } },
             zone.name,
             React.createElement("small", null, zone.lv))),
+        g.rates && (React.createElement("div", { className: "g-zone g-rate" },
+            "Drops ",
+            rateX(g.rates.all),
+            Object.keys(RATE_CATS).some((k) => g.rates[k] !== null && g.rates[k] !== undefined) ? "+" : "")),
         React.createElement(Tracker, { g: g })));
 }
 function TopFrame({ g }) {
@@ -22662,7 +23908,13 @@ function ActionBar({ g, setTip }) {
                 text: "Refills your resource and stamina. +15% damage and +10% Haste for 8 sec.",
                 sub: "18 sec cooldown",
                 on: () => g.input.taps.add("potE"),
-            })),
+            }),
+            React.createElement("button", { className: "g-slot sm g-auto" + (c.auto ? " on" : ""), role: "switch", "aria-checked": !!c.auto, "aria-label": "Auto-attack", title: "Auto-attack (R)", onClick: (e) => {
+                    e.currentTarget.blur();
+                    g.setAuto(!c.auto);
+                } },
+                React.createElement("kbd", null, "R"),
+                React.createElement("span", null, "Auto"))),
         React.createElement("div", { className: "g-slots" },
             React.createElement(IconBtn, { n: "char", k: "C", label: "Character", badge: c.attrPts + (nextJob(c) ? 1 : 0), onClick: () => g.modal("char") }),
             React.createElement(IconBtn, { n: "talents", k: "K", label: "Talents", badge: c.talentPts, onClick: () => g.modal("talents") }),
@@ -22707,7 +23959,13 @@ function TouchPad({ g }) {
             sk(4, 162, 158, 54),
             sk(5, 138, 158, 58),
             tp("q", "hp", "potQ", 114, 158, 48, "Health potion"),
-            tp("e", "en", "potE", 93, 160, 48, "Elixir"))));
+            tp("e", "en", "potE", 93, 160, 48, "Elixir"),
+            React.createElement("button", { className: "g-tb g-auto" + (c.auto ? " on" : ""), role: "switch", "aria-checked": !!c.auto, "aria-label": "Auto-attack", style: { ...pos(184, 146), width: 46, height: 46 }, onPointerDown: (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    g.setAuto(!c.auto);
+                }, onContextMenu: (e) => e.preventDefault() },
+                React.createElement("span", null, "Auto")))));
 }
 const CH_COL = { global: "#f0e4cc", trade: "#ffc48a", lfg: "#9fd8ff", system: "#ffe27a", loot: "#d9b8ff" }, CH_NAME = { global: "", trade: "Trade", lfg: "Looking for group", system: "", loot: "" };
 function Chat({ g, touch }) {
@@ -22792,7 +24050,7 @@ function Tutorial({ g, touch }) {
         React.createElement("div", { className: "r" }, rows.map(([a, b]) => (React.createElement(React.Fragment, { key: a },
             K(a),
             React.createElement("span", null, b))))),
-        React.createElement("p", { className: "g-mut", style: { marginBottom: 10 } }, "Red shapes on the ground are about to hurt. The gold arrow points at your quest."),
+        React.createElement("p", { className: "g-mut", style: { marginBottom: 10 } }, "Red shapes on the ground are about to hurt. The gold arrow points at your quest. Tap a quest on the right to walk there."),
         React.createElement("button", { className: "g-btn pri", onClick: () => {
                 g.c.tips = { ...g.c.tips, start: 1 };
                 setOn(false);
@@ -22920,15 +24178,18 @@ function CardNews({ g }) {
     const q = useSignal(g.sig.news), scr = useSignal(g.sig.screen);
     if (!q || scr !== "game")
         return null;
-    return (React.createElement("div", { className: "g-news" + (cardMvp(q.card) ? " mvp" : ""), key: q.n, role: "status" },
+    return (React.createElement("div", { className: "g-news" + (q.gm ? " gm" : cardMvp(q.card) ? " mvp" : ""), key: q.n, role: "status" }, q.gm ? (React.createElement(React.Fragment, null,
+        React.createElement("b", null, "GM"),
+        " ",
+        q.gm)) : (React.createElement(React.Fragment, null,
         React.createElement("b", null, q.who),
         " found a ",
         React.createElement("b", null, cardName(q.card)),
-        "!"));
+        "!"))));
 }
 function CardsModal({ g }) {
     useSignal(g.sig.ver);
-    const c = g.c, own = Object.keys(CARDS).filter((k) => c.cards && c.cards[k] > 0), [sel, setSel] = useState(own[0] || null), [ask, setAsk] = useState(null), id = own.includes(sel) ? sel : own[0], gear = id ? [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag].filter((it) => cardFits(id, it)) : [];
+    const c = g.c, own = Object.keys(CARDS).filter((k) => c.cards && c.cards[k] > 0), [sel, setSel] = useState(own[0] || null), [ask, setAsk] = useState(null), id = own.includes(sel) ? sel : own[0], gear = id ? [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag].filter((it) => cardFits(id, it) && !it.broken) : [];
     return (React.createElement(Win, { g: g, title: "Cards", w: 820, extra: React.createElement("b", { className: "g-mut" },
             own.length,
             " of ",
@@ -23019,151 +24280,350 @@ function MvpModal({ g }) {
                 React.createElement("b", { className: left ? "g-dn" : "g-up" }, left ? mmss(left) : "Up now")));
         }))));
 }
-/* ============================ 12b. GM TOOLS (testing only) ================================
+/* ---- email save link ---- */
+function EmailLink({ g }) {
+    const S = g.saves, st = useSignal(S.email), [v, setV] = useState(st.email || ""), [code, setCode] = useState(""), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false), [ask, setAsk] = useState(""), [, tick] = useState(0);
+    useEffect(() => {
+        if (st.step !== "sent")
+            return undefined;
+        const i = setInterval(() => tick((n) => n + 1), 1000);
+        return () => clearInterval(i);
+    }, [st]);
+    const run = async (f, good) => {
+        if (busy)
+            return;
+        setBusy(true);
+        setMsg(null);
+        try {
+            const r = await f();
+            if (good)
+                setMsg({ ok: true, t: typeof good === "function" ? good(r) : good });
+        }
+        catch (e) {
+            setMsg({ t: e.message });
+        }
+        setBusy(false);
+        setAsk("");
+        g.changed();
+    }, send = (e) => run(() => S.sendEmail(e)), use = () => run(async () => {
+        const r = await S.useCode(code);
+        setCode("");
+        if (g.c) {
+            g.c.tips = { ...g.c.tips, link: 1 };
+            g.persist();
+        }
+        return r;
+    }, (j) => (j ? "Your heroes are on this device now." : "Done. Use this email on your other devices to play the same heroes."));
+    const note = msg && (React.createElement("div", { className: "g-note " + (msg.ok ? "ok" : "no"), role: "status" }, msg.t)), left = st.step === "sent" ? Math.max(0, Math.ceil((OTP_WAIT - (Date.now() - st.at)) / 1000)) : 0;
+    if (st.step === "linked")
+        return (React.createElement("div", { className: "g-set", id: "email-linked" },
+            React.createElement("div", null,
+                React.createElement("h3", { className: "g-h" }, "Your save"),
+                React.createElement("div", { className: "g-li" },
+                    React.createElement("div", null,
+                        React.createElement("h4", null, st.email),
+                        React.createElement("p", { className: "g-mut" }, "Your heroes are linked to this email. Sign in with it on any device to play them there.")))),
+            note,
+            ask ? (React.createElement("div", { className: "g-note" },
+                React.createElement("p", { style: { marginBottom: 8 } }, ask === "out"
+                    ? "Sign out on this device? Your heroes stay here as a separate copy, and the linked save keeps its own."
+                    : "Unlink this email? You won't be able to bring these heroes back with it. Devices that already have them keep them."),
+                React.createElement("div", { className: "g-btns" },
+                    React.createElement("button", { className: "g-btn sm bad", disabled: busy, onClick: () => run(() => (ask === "out" ? S.signOut() : S.unlink())) }, ask === "out" ? "Sign out" : "Unlink"),
+                    React.createElement("button", { className: "g-btn sm", onClick: () => setAsk("") }, "Cancel")))) : (React.createElement("div", { className: "g-btns" },
+                React.createElement("button", { className: "g-btn", onClick: () => setAsk("out") }, "Sign out"),
+                React.createElement("button", { className: "g-btn", onClick: () => setAsk("un") }, "Unlink email")))));
+    if (st.step === "sent")
+        return (React.createElement("div", { className: "g-set", id: "email-sent" },
+            React.createElement("div", null,
+                React.createElement("h3", { className: "g-h" }, "Check your email"),
+                React.createElement("p", null,
+                    "We sent a sign-in email to ",
+                    React.createElement("b", null, st.email),
+                    "."),
+                React.createElement("p", { className: "g-mut", style: { marginTop: 4 } }, "Type its code here. If the email only has a link, press and hold the link, copy it, and paste it here. Playing from your Home Screen? Do it this way, not by opening the link.")),
+            React.createElement("div", { className: "g-row" },
+                React.createElement("input", { id: "email-code", className: "g-in", style: { flex: 1 }, value: code, onChange: (e) => setCode(e.target.value), onKeyDown: (e) => e.key === "Enter" && use(), placeholder: "Code or link", "aria-label": "Code from the email", autoComplete: "one-time-code", inputMode: "text", autoCapitalize: "off", spellCheck: false }),
+                React.createElement("button", { className: "g-btn pri", disabled: busy || !code.trim(), onClick: use }, busy ? "Checking..." : "Confirm")),
+            note,
+            React.createElement("div", { className: "g-btns" },
+                React.createElement("button", { className: "g-btn sm", disabled: busy || left > 0, onClick: () => send(st.email) }, left > 0 ? `Send again in ${left}s` : "Send again"),
+                React.createElement("button", { className: "g-btn sm", onClick: () => {
+                        setMsg(null);
+                        S.cancelEmail();
+                    } }, "Use another email"))));
+    return (React.createElement("div", { className: "g-set", id: "email-new" },
+        React.createElement("div", null,
+            React.createElement("h3", { className: "g-h" }, "Keep your heroes with your email"),
+            React.createElement("p", { className: "g-mut" }, "We send a code to your email. It links this device's heroes to that address, or brings back the heroes you linked before. There is no password.")),
+        React.createElement("div", { className: "g-row" },
+            React.createElement("input", { id: "email-in", className: "g-in", style: { flex: 1 }, type: "email", value: v, onChange: (e) => setV(e.target.value), onKeyDown: (e) => e.key === "Enter" && send(v), placeholder: "you@example.com", "aria-label": "Email address", autoComplete: "email", inputMode: "email", autoCapitalize: "off", spellCheck: false }),
+            React.createElement("button", { className: "g-btn pri", disabled: busy || !v.trim(), onClick: () => send(v) }, busy ? "Sending..." : "Send code")),
+        note));
+}
+/* ---- repairing broken gear ---- */
+function RepairPanel({ g, it }) {
+    const c = g.c, fee = repairFee(it), dup = g.repairDup(it), st = refineStone(it), n = repairStones(it), [sure, setSure] = useState(false), row = (id, name, sub, cost, off, on, label) => (React.createElement("div", { className: "g-li", key: id },
+        React.createElement("div", null,
+            React.createElement("h4", null, name),
+            React.createElement("p", { className: "g-mut" }, sub),
+            React.createElement(Cost, { cost: cost, c: c })),
+        React.createElement("button", { className: "g-btn sm" + (off ? "" : " pri"), disabled: off, onClick: on }, label || "Repair"))), poor = c.gold < fee;
+    return (React.createElement("div", { id: "repair" },
+        React.createElement("h3", { className: "g-h" }, "Repair"),
+        React.createElement("p", { className: "g-mut", style: { marginBottom: 7 } },
+            "It comes back as +",
+            it.up || 0,
+            it.cards ? ", with its cards still in it" : "",
+            "."),
+        React.createElement("div", { className: "g-list" },
+            row("dup", "With a duplicate", dup
+                ? `Uses up ${dup.up ? `+${dup.up} ` : ""}${dup.name} from your bag${dup.cards ? ", cards included" : ""}.`
+                : `You need another unbroken ${it.base} in your bag.`, { gold: fee }, !dup || poor, () => {
+                if (!sure) {
+                    setSure(true);
+                    return;
+                }
+                setSure(false);
+                g.repair(it.id, "dup");
+            }, sure ? "Confirm" : "Repair"),
+            row("scroll", "With a Repair Scroll", "Sefa sells them at her stall.", { gold: fee, scroll: 1 }, poor || c.mats.scroll < 1, () => g.repair(it.id, "scroll")),
+            row("stone", `With ${MAT_NAME[st]}`, it.slot === "weapon" ? "Oridecon mends weapons." : "Elunium mends armor and accessories.", { gold: fee, [st]: n }, poor || c.mats[st] < n, () => g.repair(it.id, "stone")))));
+}
+/* ============================ 12b. GM TOOLS ================================
    Hidden unless DEFAULT_GM_KEY is set and the page is opened with #gm at the end of its address.
-   GM mode works on a throwaway copy of the hero: nothing is saved while it runs, and the real hero
-   comes back when it ends. It only starts with multiplayer switched off, and it ends if multiplayer
-   is switched on, so nothing it does is sent to anyone.
-   The key is a salted PBKDF2 hash ("rounds.salt.hash", made by gm-key.js), never the passphrase.
-   The check runs in the browser: it hides these tools from players, it is not server security. */
-const DEFAULT_GM_KEY = "600000.Mvj1eqeF7w9suqNLxhL7Hw==.PQAbR+45ho2mxxmlqsxAFgX+dEF/faieK0ifjg3QRDg=";
+   Once unlocked, everything here acts on the real hero and the live shard, and it is saved.
+   The key is "rounds.salt.hash.x.y", made by gm-key.js: a salted PBKDF2 hash and a public key, never the passphrase. */
+const DEFAULT_GM_KEY = "600000.Mvj1eqeF7w9suqNLxhL7Hw==.PQAbR+45ho2mxxmlqsxAFgX+dEF/faieK0ifjg3QRDg=.pyROmQIXZs8qHhx2gnOHnDX3ryoWQG1WIZgNANXQQHM.OYb7EU_lLhOJrhW1cQ-Xh2pBtUgKPCyFPvwoX8e86Iw";
 const gmWanted = () => !!DEFAULT_GM_KEY && typeof window !== "undefined" && window.location.hash === "#gm";
+/* Resolves to the signing key if the passphrase is right, otherwise to null. */
 async function gmCheck(pass) {
-    const S = window.crypto && window.crypto.subtle, [n, salt, want] = DEFAULT_GM_KEY.split("."), B = (s) => Uint8Array.from(window.atob(s), (c) => c.charCodeAt(0));
+    const S = window.crypto && window.crypto.subtle, [n, salt, want, x, y] = DEFAULT_GM_KEY.split(".");
     if (!S)
         throw new Error("This page needs https to check the passphrase.");
-    const key = await S.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]), got = new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: B(salt), iterations: +n }, key, 256)), ref = B(want);
+    const key = await S.importKey("raw", new TextEncoder().encode(pass.trim()), "PBKDF2", false, ["deriveBits"]), all = new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64(salt), iterations: +n }, key, 512)), got = all.slice(0, 32), ref = unb64(want);
     let bad = got.length ^ ref.length;
     for (let i = 0; i < ref.length; i++)
         bad |= got[i] ^ ref[i];
-    return bad === 0;
+    if (bad)
+        return null;
+    return S.importKey("jwk", { kty: "EC", crv: "P-256", x, y, d: b64(all.slice(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") }, GM_ALG, false, ["sign"]);
 }
-Object.assign(Game.prototype, {
-    gmStart() {
-        if (!this.gm.ok || this.gm.on || !this.c || !this.p)
-            return;
-        if (this.net.on) {
-            this.toast("Turn off Multiplayer shard in Controls first", "warn");
-            return;
-        }
-        if (this.rift) {
-            this.toast("Leave the rift first", "warn");
-            return;
-        }
-        this.persist(true);
-        this.gm.real = this.c;
-        this.gm.on = true;
-        this.c = JSON.parse(JSON.stringify(this.c));
-        this.recalc();
-        this.changed();
-        this.sig.setVer.bump();
-    },
-    /* Drops the copy and everything it left in the world, then brings the real hero back to town. */
-    gmStop() {
-        if (!this.gm.on)
-            return;
-        const real = this.gm.real;
-        if (this.rift)
-            this.leaveRift(true);
-        this.gm.on = this.gm.god = false;
-        this.gm.real = null;
-        if (!this.p)
-            return;
-        this.c = this.saves.data.chars[real.cls] || real;
-        this.buffs = {};
-        this.resetField();
-        this.recalc();
-        const s = this.world.spawn, p = this.p;
-        p.state = "idle";
-        p.x = p.px = s.x;
-        p.y = p.py = s.y;
-        p.hp = this.s.hp;
-        p.cds.fill(0);
-        this.sig.dead.set(null);
-        this.view.snap();
-        this.changed();
-        this.sig.setVer.bump();
-    },
-    gmDo(what, v) {
-        if (!this.gm.on || this.net.on)
-            return;
-        const c = this.c, p = this.p;
-        if (what === "level") {
-            v = clamp(Math.round(v), 1, MAX_LEVEL);
-            const d = v - c.level;
-            if (d > 0) {
-                c.talentPts += d;
-                c.attrPts += d * 3;
-            }
-            c.level = v;
-            c.xp = 0;
-        }
-        else if (what === "job")
-            c.job = clamp(v, 0, 3);
-        else if (what === "gold")
-            c.gold += 10000;
-        else if (what === "mats")
-            for (const k in c.mats)
-                c.mats[k] += 50;
-        else if (what === "pots")
-            for (const k in c.pots)
-                c.pots[k] += 10;
-        else if (what === "item") {
-            if (c.bag.length < BAG_SIZE)
-                c.bag.push(rollItem({ cls: c.cls, ilvl: c.level, rar: v }));
-            else
-                this.toast("Your bag is full", "warn");
-        }
-        else if (what === "heal") {
-            if (p.state === "dead")
+/* A button that asks once more before it does something you can't take back. */
+function Sure({ children, ask, on, need = true, cls = "", disabled }) {
+    const [q, setQ] = useState(false);
+    useEffect(() => {
+        if (!q)
+            return undefined;
+        const t = setTimeout(() => setQ(false), 5000);
+        return () => clearTimeout(t);
+    }, [q]);
+    return (React.createElement("button", { className: "g-btn sm " + (q ? "bad" : cls), disabled: disabled, onClick: () => {
+            if (need && !q) {
+                setQ(true);
                 return;
-            p.hp = this.s.hp;
-            p.res = 100;
-            p.sta = P_MAXSTA;
-            p.cds.fill(0);
-        }
-        else if (what === "ways")
-            c.way = { hub: 1, ...Object.fromEntries(ZONE_KEYS.map((z) => [z, 1])) };
-        else if (what === "day")
-            this.day = v;
-        else if (what === "god")
-            this.gm.god = v;
-        else if (what === "spawn") {
-            let x = p.x + Math.cos(p.aim) * 170, y = p.y + Math.sin(p.aim) * 170;
-            for (let i = 0; i < 12 && this.world.solid(x, y) < 18; i++) {
-                x = lerp(x, p.x, 0.15);
-                y = lerp(y, p.y, 0.15);
             }
-            this.makeEnemy(v.type, x, y, c.level, { elite: v.elite });
-        }
-        this.recalc();
-        this.changed();
-        this.sig.setVer.bump();
-    },
-});
+            setQ(false);
+            on();
+        } }, q ? ask : children));
+}
+const Num = ({ id, label, v, set, min = 0, max, step = 1 }) => (React.createElement("label", { className: "g-num", htmlFor: id },
+    React.createElement("span", null, label),
+    React.createElement("input", { id: id, className: "g-in", type: "number", inputMode: "decimal", value: v, min: min, max: max, step: step, onChange: (e) => set(e.target.value) })));
+const Pick = ({ id, label, v, set, opts }) => (React.createElement("label", { className: "g-num", htmlFor: id },
+    React.createElement("span", null, label),
+    React.createElement("select", { id: id, className: "g-in", value: v, onChange: (e) => set(e.target.value) }, opts.map(([k, t]) => (React.createElement("option", { key: k, value: k }, t))))));
+function GmHero({ g }) {
+    const c = g.c, G = g.gm, [lv, setLv] = useState(c.level), [jl, setJl] = useState(jobLevel(c)), [z, setZ] = useState(c.gold);
+    useEffect(() => {
+        setLv(c.level);
+        setJl(jobLevel(c));
+    }, [c.level, c.job]);
+    useEffect(() => {
+        setZ(c.gold);
+    }, [c.gold]);
+    const low = +lv < c.level, jlow = +jl < jobLevel(c);
+    return (React.createElement("section", null,
+        React.createElement("h3", { className: "g-h" }, "Hero"),
+        React.createElement("div", { className: "g-set" },
+            React.createElement("div", { className: "g-gmr" },
+                React.createElement(Num, { id: "gm-lv", label: "Base Lv", v: lv, set: setLv, min: 1, max: MAX_LEVEL }),
+                React.createElement(Sure, { need: low, ask: "Lower it?", on: () => g.gmDo("level", lv) }, "Set"),
+                React.createElement(Num, { id: "gm-jl", label: "Job Lv", v: jl, set: setJl, min: 1, max: MAX_LEVEL }),
+                React.createElement(Sure, { need: jlow, ask: "Lower it?", on: () => g.gmDo("jobLv", jl) }, "Set")),
+            React.createElement("p", { className: "g-mut" }, "Job Lv follows Base Lv, so setting one moves the other. Lowering a level can reset talents and attributes."),
+            React.createElement("div", null,
+                React.createElement("div", { className: "l" }, "Job"),
+                React.createElement(Seg, { label: "Job", v: c.job || 0, set: (v) => g.gmDo("job", v), opts: JOB_TIER.map((t, i) => [i, t, i ? jobName(c, i) : undefined]) })),
+            React.createElement("div", null,
+                React.createElement("div", { className: "l" }, "Job line"),
+                React.createElement(Seg, { label: "Job line", v: c.line === 1 ? 1 : 0, set: (v) => g.gmDo("line", v), opts: JOB_LINES[c.cls].map((l, i) => [i, l.names.slice(1).join(", ")]) })),
+            React.createElement("div", { className: "g-gmr" },
+                React.createElement(Num, { id: "gm-zeny", label: "Zeny", v: z, set: setZ, max: 999999999 }),
+                React.createElement(Sure, { need: +z < c.gold, ask: "Lower it?", on: () => g.gmDo("zeny", z) }, "Set"),
+                React.createElement("button", { className: "g-btn sm", onClick: () => g.gmDo("heal") }, "Full heal and restore")),
+            React.createElement(Toggle, { id: "gm-god", on: G.god, set: (v) => g.gmDo("god", v), label: "God Mode", sub: "Nothing can hurt you" }),
+            React.createElement("div", null,
+                React.createElement("div", { className: "l" }, "Movement speed"),
+                React.createElement(Seg, { label: "Movement speed", v: G.speed, set: (v) => g.gmDo("speed", v), opts: [
+                        [1, "1x"],
+                        [1.5, "1.5x"],
+                        [2, "2x"],
+                        [3, "3x"],
+                        [5, "5x"],
+                    ] })))));
+}
+function GmRates({ g }) {
+    const r0 = g.gm.rates || {}, P = (v) => (v === null || v === undefined ? "" : String(Math.round(v * 100))), [all, setAll] = useState(P(r0.all) || "100"), [cat, setCat] = useState(() => Object.fromEntries(Object.keys(RATE_CATS).map((k) => [k, P(r0[k])]))), val = (s) => (s === "" ? null : clamp(+s || 1, 1, 5000) / 100), go = () => g.gmRates({ all: val(all) || 1, ...Object.fromEntries(Object.keys(RATE_CATS).map((k) => [k, val(cat[k])])) });
+    return (React.createElement("section", null,
+        React.createElement("h3", { className: "g-h" }, "Drop rates for the shard"),
+        React.createElement("div", { className: "g-set" },
+            React.createElement("p", null,
+                "Now: ",
+                React.createElement("b", { id: "gm-rate-now" }, rateText(g.rates))),
+            React.createElement(Seg, { label: "Global drop rate", v: +all / 100, set: (v) => setAll(String(v * 100)), opts: [
+                    [0.5, "0.5x"],
+                    [1, "1x"],
+                    [2, "2x"],
+                    [5, "5x"],
+                    [10, "10x"],
+                    [25, "25x"],
+                    [50, "50x"],
+                ] }),
+            React.createElement("div", { className: "g-gmr" },
+                React.createElement(Num, { id: "gm-r-all", label: "Global %", v: all, set: setAll, min: 1, max: 5000 }),
+                Object.keys(RATE_CATS).map((k) => (React.createElement(Num, { key: k, id: "gm-r-" + k, label: RATE_CATS[k] + " %", v: cat[k], set: (v) => setCat({ ...cat, [k]: v }), min: 1, max: 5000 })))),
+            React.createElement("p", { className: "g-mut" }, "Leave a category empty to follow the global rate. Everyone returns to normal when you reset, lock or leave the shard."),
+            React.createElement("div", { className: "g-btns" },
+                React.createElement("button", { className: "g-btn pri", onClick: go }, "Apply to everyone"),
+                React.createElement("button", { className: "g-btn", onClick: () => {
+                        setAll("100");
+                        setCat(Object.fromEntries(Object.keys(RATE_CATS).map((k) => [k, ""])));
+                        g.gmRates(null);
+                    } }, "Reset to Default")))));
+}
+function GmItems({ g }) {
+    const c = g.c, [q, setQ] = useState(""), [kind, setKind] = useState("all"), [sel, setSel] = useState(null), [n, setN] = useState("1"), [o, setO] = useState({ rar: "2", ilvl: String(c.level), up: "0", two: false, a: "", b: "" }), set = (k) => (v) => setO({ ...o, [k]: v }), words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const L = useMemo(() => gmCatalog().filter((e) => (kind === "all" ||
+        (kind === "weapon"
+            ? e.slot === "weapon"
+            : kind === "gear"
+                ? e.kind === "gear" && e.slot !== "weapon"
+                : kind === "mat"
+                    ? e.kind === "mat" || e.kind === "pot" || e.kind === "gold"
+                    : e.kind === "card")) &&
+        words.every((w) => (e.name + " " + e.sub).toLowerCase().includes(w))), [q, kind]), e = sel && gmCatalog().find((x) => x.id === sel), gear = e && e.kind === "gear", slots = gear ? (e.slot === "weapon" && o.two ? 2 : 1) : 0, fits = gear
+        ? [
+            ["", "No card"],
+            ...Object.keys(CARDS)
+                .filter((k) => CARD_TAGS[CARDS[k].tag].slots.includes(e.slot))
+                .map((k) => [k, cardName(k)]),
+        ]
+        : [];
+    const give = (where) => g.gmGive(e, { n, rar: +o.rar, ilvl: +o.ilvl, up: +o.up, two: o.two, cards: [o.a, slots > 1 ? o.b : ""].filter(Boolean) }, where);
+    return (React.createElement("section", null,
+        React.createElement("h3", { className: "g-h" }, "Items"),
+        React.createElement("div", { className: "g-set" },
+            React.createElement("input", { id: "gm-find", className: "g-in", value: q, onChange: (x) => setQ(x.target.value), placeholder: `Search ${gmCatalog().length} items`, "aria-label": "Search items", autoComplete: "off", autoCapitalize: "off", spellCheck: false }),
+            React.createElement(Seg, { label: "Kind", v: kind, set: setKind, opts: [
+                    ["all", "All"],
+                    ["weapon", "Weapons"],
+                    ["gear", "Gear"],
+                    ["mat", "Supplies"],
+                    ["card", "Cards"],
+                ] }),
+            React.createElement("div", { className: "g-cat g-scroll", "data-modal-scroll": "", role: "listbox", "aria-label": "Items" },
+                L.map((x) => (React.createElement("button", { key: x.id, role: "option", "aria-selected": sel === x.id, className: sel === x.id ? "on" : "", onClick: () => {
+                        setSel(x.id);
+                        setO({ ...o, a: "", b: "" });
+                    } },
+                    React.createElement("b", null, x.name),
+                    React.createElement("small", null, x.sub)))),
+                !L.length && (React.createElement("p", { className: "g-mut", style: { padding: 10 } }, "Nothing matches."))),
+            e && (React.createElement(React.Fragment, null,
+                React.createElement("p", null,
+                    "Selected: ",
+                    React.createElement("b", null, e.name)),
+                gear && (React.createElement("div", { className: "g-gmr" },
+                    !e.uniq && React.createElement(Pick, { id: "gm-rar", label: "Rarity", v: o.rar, set: set("rar"), opts: RARITY.map((r, i) => [i, r.name]) }),
+                    React.createElement(Num, { id: "gm-il", label: "Item level", v: o.ilvl, set: set("ilvl"), min: 1, max: 60 }),
+                    React.createElement(Pick, { id: "gm-up", label: "Refine", v: o.up, set: set("up"), opts: Array.from({ length: MAX_UP + 1 }, (_, i) => [i, "+" + i]) }),
+                    e.slot === "weapon" && (React.createElement(Pick, { id: "gm-sock", label: "Sockets", v: o.two ? "2" : "1", set: (v) => setO({ ...o, two: v === "2" }), opts: [
+                            ["1", "[1]"],
+                            ["2", "[2]"],
+                        ] })),
+                    React.createElement(Pick, { id: "gm-ca", label: "Card 1", v: o.a, set: set("a"), opts: fits }),
+                    slots > 1 && React.createElement(Pick, { id: "gm-cb", label: "Card 2", v: o.b, set: set("b"), opts: fits }))),
+                React.createElement("div", { className: "g-gmr" },
+                    React.createElement(Num, { id: "gm-n", label: "Quantity", v: n, set: setN, min: 1, max: 9999 }),
+                    React.createElement("button", { className: "g-btn sm pri", onClick: () => give("bag") }, "Add to Bag"),
+                    React.createElement("button", { className: "g-btn sm", onClick: () => give("ground") }, "Drop on Ground")))))));
+}
+function GmWorld({ g }) {
+    const [type, setType] = useState("wolf"), [n, setN] = useState("1"), [lv, setLv] = useState(String(g.c.level)), [text, setText] = useState(""), [to, setTo] = useState("way:hub"), boss = !!BOSSES[type], places = [
+        ["way:hub", ZONES.hub.name],
+        ...ZONE_KEYS.map((z) => ["way:" + z, ZONES[z].name]),
+        ...ZONE_KEYS.map((z) => ["boss:" + z, `Lair of ${BOSSES[ZONE_BOSS[z]].name.split(",")[0]}`]),
+        ...MVP_DUNGEONS.map((d) => ["mvp:" + d.id, `${d.name} (MVP dungeon)`]),
+        ...[1, 5, 10, 20].map((t) => ["rift:" + t, `Mythic Rift +${t}`]),
+    ];
+    return (React.createElement("section", null,
+        React.createElement("h3", { className: "g-h" }, "World"),
+        React.createElement("div", { className: "g-set" },
+            React.createElement("div", { className: "g-gmr" },
+                React.createElement(Pick, { id: "gm-type", label: "Monster or MVP", v: type, set: setType, opts: [
+                        ...Object.keys(BOSSES).map((k) => [k, `${BOSSES[k].mvp ? "MVP" : "Boss"}: ${BOSSES[k].name}`]),
+                        ...Object.keys(ENEMIES).map((k) => [k, ENEMIES[k].name]),
+                    ] }),
+                React.createElement(Num, { id: "gm-mlv", label: "Level", v: lv, set: setLv, min: 1, max: MAX_LEVEL + 2 }),
+                !boss && React.createElement(Num, { id: "gm-mn", label: "How many", v: n, set: setN, min: 1, max: 12 }),
+                React.createElement("button", { className: "g-btn sm pri", onClick: () => g.gmSpawn(type, { level: lv, n }) }, "Spawn here"),
+                !boss && (React.createElement("button", { className: "g-btn sm", onClick: () => g.gmSpawn(type, { level: lv, n, elite: true }) }, "As elite")),
+                React.createElement(Sure, { ask: "Remove them all?", on: () => g.gmDo("clear") }, "Clear nearby monsters")),
+            React.createElement("div", null,
+                React.createElement("div", { className: "l" }, "Announce to everyone in the shard"),
+                React.createElement("div", { className: "g-row" },
+                    React.createElement("input", { id: "gm-say", className: "g-in", style: { flex: 1 }, value: text, maxLength: 140, onChange: (e) => setText(e.target.value), placeholder: "Your announcement", "aria-label": "Announcement", autoComplete: "off" }),
+                    React.createElement("button", { className: "g-btn sm pri", disabled: !text.trim(), onClick: () => {
+                            g.gmNote(text);
+                            g.gmSend({ k: "note", text });
+                            setText("");
+                        } }, "Broadcast"))),
+            React.createElement("div", { className: "g-gmr" },
+                React.createElement(Pick, { id: "gm-to", label: "Teleport to", v: to, set: setTo, opts: places }),
+                React.createElement(Sure, { need: !!g.rift, ask: "Leave this rift?", cls: "pri", on: () => g.gmGo(to) }, "Go"),
+                React.createElement("button", { className: "g-btn sm", onClick: () => g.gmDo("ways") }, "Awaken all goddess statues")),
+            !g.net.on && (React.createElement("div", { className: "g-btns" }, [
+                ["Noon", 0.5],
+                ["Dusk", 0.74],
+                ["Midnight", 0],
+            ].map(([t, v]) => (React.createElement("button", { key: t, className: "g-btn sm", onClick: () => g.gmDo("day", v) }, t))))))));
+}
 function GmTab({ g }) {
     useSignal(g.sig.setVer);
     useSignal(g.sig.ver);
     useSignal(g.net.sig);
-    const [pass, setPass] = useState(""), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), [type, setType] = useState("wolf"), c = g.c, G = g.gm, Do = (k, v) => () => g.gmDo(k, v);
+    const [pass, setPass] = useState(""), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), c = g.c, G = g.gm;
     const unlock = async () => {
         if (busy || !pass)
             return;
         setBusy(true);
         setMsg("");
-        let ok = false, why = "That passphrase isn't right.";
+        let key = null, why = "That passphrase isn't right.";
         try {
-            ok = await gmCheck(pass);
+            key = await gmCheck(pass);
         }
         catch (e) {
             why = e.message;
         }
-        if (!ok)
+        if (!key)
             await new Promise((r) => setTimeout(r, 1500));
         setPass("");
         setBusy(false);
-        if (ok) {
+        if (key) {
+            G.key = key;
             G.ok = true;
+            g.changed();
             g.sig.setVer.bump();
         }
         else
@@ -23171,53 +24631,29 @@ function GmTab({ g }) {
     };
     if (!G.ok)
         return (React.createElement("div", { className: "g-set" },
-            React.createElement("p", null, "For testing the game. Enter the GM passphrase to continue."),
+            React.createElement("p", null, "Enter the GM passphrase to continue. What you do here changes your real hero and the live shard."),
             React.createElement("div", { className: "g-row" },
                 React.createElement("input", { id: "gm-pass", className: "g-in", style: { flex: 1 }, type: "password", value: pass, onChange: (e) => setPass(e.target.value), onKeyDown: (e) => e.key === "Enter" && unlock(), "aria-label": "GM passphrase", placeholder: "GM passphrase", autoComplete: "off", autoCapitalize: "off", spellCheck: false }),
                 React.createElement("button", { className: "g-btn pri", disabled: busy || !pass, onClick: unlock }, busy ? "Checking..." : "Unlock")),
             msg && (React.createElement("p", { className: "g-dn", role: "status" }, msg))));
-    if (!c || !g.p)
-        return (React.createElement("div", { className: "g-set" },
-            React.createElement("p", null, "Unlocked. Enter the game with a hero to use the tools.")));
-    return (React.createElement("div", { className: "g-set" },
-        React.createElement(Toggle, { id: "t-gm", on: G.on, set: (v) => (v ? g.gmStart() : g.gmStop()), label: "GM mode", sub: "Uses a test copy of your hero. Nothing is saved, and your real hero returns when you turn this off." }),
-        !G.on && g.net.on && React.createElement("div", { className: "g-note" }, "GM mode only works in solo play. Turn off \"Multiplayer shard\" in Controls first."),
-        G.on && (React.createElement(React.Fragment, null,
-            React.createElement(Toggle, { id: "t-god", on: G.god, set: (v) => g.gmDo("god", v), label: "Can't be hurt" }),
-            React.createElement("div", null,
-                React.createElement("div", { className: "l" }, "Level"),
-                React.createElement(Range, { id: "gm-level", label: "Level", v: c.level, min: 1, max: MAX_LEVEL, unit: "", set: (v) => g.gmDo("level", v) })),
-            React.createElement("div", null,
-                React.createElement("div", { className: "l" }, "Job"),
-                React.createElement(Seg, { label: "Job", v: c.job, set: (v) => g.gmDo("job", v), opts: JOB_TIER.map((t, i) => [i, t, i ? jobName(c, i) : undefined]) })),
-            React.createElement("div", null,
-                React.createElement("div", { className: "l" }, "Give"),
-                React.createElement("div", { className: "g-btns" },
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("gold") }, "10,000 Zeny"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("mats") }, "50 of each material"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("pots") }, "10 of each potion"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("item", 3) }, "Epic item"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("item", 4) }, "Legendary item"))),
-            React.createElement("div", null,
-                React.createElement("div", { className: "l" }, "Spawn an enemy"),
-                React.createElement("div", { className: "g-row" },
-                    React.createElement("select", { id: "gm-type", className: "g-in", style: { flex: 1 }, value: type, onChange: (e) => setType(e.target.value), "aria-label": "Enemy type" }, Object.keys(ENEMIES).map((k) => (React.createElement("option", { key: k, value: k }, ENEMIES[k].name)))),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("spawn", { type, elite: false }) }, "Normal"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("spawn", { type, elite: true }) }, "Elite"))),
-            React.createElement("div", null,
-                React.createElement("div", { className: "l" }, "World"),
-                React.createElement("div", { className: "g-btns" },
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("heal") }, "Heal and reset cooldowns"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("ways") }, "Awaken all goddess statues"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("day", 0.5) }, "Noon"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("day", 0.74) }, "Dusk"),
-                    React.createElement("button", { className: "g-btn sm", onClick: Do("day", 0) }, "Midnight")))))));
+    return (React.createElement("div", { className: "g-gm" },
+        React.createElement("div", { className: "g-gmt" },
+            React.createElement("b", { className: "g-live" }, "LIVE GM ACTIVE"),
+            React.createElement("span", { className: "g-mut" },
+                g.net.peers.size ? `${g.net.peers.size + 1} players here` : g.net.on ? "No one else is here" : "Solo",
+                ". Changes are saved."),
+            React.createElement("button", { className: "g-btn sm", onClick: () => g.gmLock() }, "Lock and exit")),
+        !c || !g.p ? (React.createElement("p", null, "Unlocked. Enter the game with a hero to use the tools.")) : (React.createElement(React.Fragment, null,
+            React.createElement(GmHero, { key: c.cls, g: g }),
+            React.createElement(GmRates, { g: g }),
+            React.createElement(GmItems, { g: g }),
+            React.createElement(GmWorld, { g: g })))));
 }
 /* ---- items ---- */
 function ItemBtn({ it, on, onClick, setTip, c, empty, arrow }) {
     if (!it)
         return (React.createElement("button", { className: "g-it", onClick: onClick, disabled: !onClick, "aria-label": empty ? empty + " slot, empty" : "Empty" }, empty && React.createElement("small", null, empty)));
-    return (React.createElement("button", { className: `g-it r${it.rar}` + (on ? " on" : ""), "aria-label": `${it.name}, ${rarOf(it).name}`, onClick: onClick, onPointerEnter: (e) => e.pointerType === "mouse" && setTip && setTip({ kind: "item", it, x: e.clientX, y: e.clientY }), onPointerLeave: () => setTip && setTip(null) },
+    return (React.createElement("button", { className: `g-it r${it.rar}` + (on ? " on" : "") + (it.broken ? " brk" : ""), "aria-label": `${it.name}, ${rarOf(it).name}${it.broken ? ", broken" : ""}`, onClick: onClick, onPointerEnter: (e) => e.pointerType === "mouse" && setTip && setTip({ kind: "item", it, x: e.clientX, y: e.clientY }), onPointerLeave: () => setTip && setTip(null) },
         React.createElement("img", { src: itemIcon(it), alt: "" }),
         arrow && React.createElement("s", null, "\u25B2"),
         it.up > 0 && React.createElement("b", null,
@@ -23225,7 +24661,7 @@ function ItemBtn({ it, on, onClick, setTip, c, empty, arrow }) {
             it.up)));
 }
 function ItemCard({ it, c, compare = true }) {
-    const q = rarOf(it), base = baseStats(it), worn = c.gear[it.slot] && c.gear[it.slot].id === it.id, cmp = compare && !worn ? compareEquip(c, it) : null, pc = (v) => (React.createElement("span", { className: v >= 0.05 ? "g-up" : v <= -0.05 ? "g-dn" : "" },
+    const q = rarOf(it), base = baseStats(it), worn = c.gear[it.slot] && c.gear[it.slot].id === it.id, cmp = compare && !worn && !it.broken ? compareEquip(c, it) : null, pc = (v) => (React.createElement("span", { className: v >= 0.05 ? "g-up" : v <= -0.05 ? "g-dn" : "" },
         v >= 0 ? "+" : "",
         v.toFixed(1),
         "%"));
@@ -23244,7 +24680,10 @@ function ItemCard({ it, c, compare = true }) {
             ", item level ",
             it.ilvl,
             worn ? ", equipped" : ""),
-        React.createElement("ul", null,
+        it.broken && (React.createElement(React.Fragment, null,
+            React.createElement("b", { className: "g-brk" }, "BROKEN"),
+            React.createElement("p", { className: "g-dn" }, "It can't be worn and gives nothing until Brannoc repairs it."))),
+        React.createElement("ul", { style: it.broken ? { opacity: 0.55 } : null },
             Object.keys(base).map((k) => (React.createElement("li", { key: k, className: "m" },
                 React.createElement("span", null, STAT_NAME[k]),
                 React.createElement("span", null, k === "wd" ? fmt(base[k]) : "+" + statText(k, base[k]))))),
@@ -23310,8 +24749,10 @@ const Win = ({ g, title, w, children, extra, tabs }) => (React.createElement("di
             extra,
             React.createElement("button", { className: "x", onClick: () => g.modal(null), "aria-label": "Close" }, "\u2715")),
         tabs,
-        React.createElement("div", { className: "g-body g-scroll" }, children))));
+        React.createElement("div", { className: "g-body g-scroll modal-body settings-body", "data-modal-scroll": "" }, children))));
 const betterThanWorn = (c, it) => {
+    if (it.broken)
+        return false;
     const d = compareEquip(c, it);
     return d.dps + d.ehp * 0.55 > 0.05;
 };
@@ -23478,15 +24919,15 @@ function TalentModal({ g }) {
 }
 /* ---- bag ---- */
 function BagModal({ g, setTip }) {
-    const c = g.c, [sel, setSel] = useState(null), it = sel && c.bag.find((x) => x.id === sel), order = useMemo(() => [...c.bag].sort((a, b) => b.rar - a.rar || b.ilvl - a.ilvl), [c.bag]), better = useMemo(() => new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), [c.bag, c.gear, c.level]), junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !better.has(x.id)).map((x) => x.id);
+    const c = g.c, [sel, setSel] = useState(null), it = sel && c.bag.find((x) => x.id === sel), order = useMemo(() => [...c.bag].sort((a, b) => b.rar - a.rar || b.ilvl - a.ilvl), [c.bag]), better = useMemo(() => new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), [c.bag, c.gear, c.level]), junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !x.broken && !better.has(x.id)).map((x) => x.id);
     return (React.createElement(Win, { g: g, title: "Bag", w: 900, extra: React.createElement(Wallet, { c: c }) },
         React.createElement("div", { className: "g-cols" },
             React.createElement("div", null,
-                React.createElement("div", { className: "g-grid" }, Array.from({ length: BAG_SIZE }, (_, i) => {
+                React.createElement("div", { className: "g-grid" }, Array.from({ length: Math.max(BAG_SIZE, c.bag.length) }, (_, i) => {
                     const x = order[i];
                     return (React.createElement(ItemBtn, { key: x ? x.id : "e" + i, it: x, c: c, setTip: setTip, on: x && sel === x.id, arrow: x && better.has(x.id), onClick: x
                             ? () => {
-                                if (sel === x.id) {
+                                if (sel === x.id && !x.broken) {
                                     g.equip(x.id);
                                     setSel(null);
                                     setTip(null);
@@ -23505,7 +24946,7 @@ function BagModal({ g, setTip }) {
                 it ? (React.createElement("div", { className: "g-pan" },
                     React.createElement(ItemCard, { it: it, c: c }),
                     React.createElement("div", { className: "g-btns", style: { padding: "0 14px 13px" } },
-                        React.createElement("button", { className: "g-btn pri", onClick: () => {
+                        React.createElement("button", { className: "g-btn pri", disabled: it.broken, onClick: () => {
                                 g.equip(it.id);
                                 setSel(null);
                             } }, "Equip"),
@@ -23762,9 +25203,9 @@ function RefinePanel({ g, it, say }) {
                         ["hd", "HD", `Can't break (${c.mats.hd})`],
                     ] }))),
             React.createElement("div", { className: "g-btns", style: { alignItems: "center", marginTop: 7 } },
-                React.createElement("button", { className: "g-btn " + (sure ? "bad" : "pri"), onClick: go }, sure ? `${pc(o.brk)} chance to lose it. Refine anyway` : `Refine to +${up + 1}`),
+                React.createElement("button", { className: "g-btn " + (sure ? "bad" : "pri"), onClick: go }, sure ? `${pc(o.brk)} chance to break. Refine anyway` : `Refine to +${up + 1}`),
                 sure && (React.createElement("button", { className: "g-btn sm", onClick: () => setSure(false) }, "Cancel")),
-                sure && it.cards && React.createElement("span", { className: "g-dn" }, "Its cards would be lost too."),
+                sure && React.createElement("span", { className: "g-mut" }, "Broken gear can be repaired."),
                 React.createElement(Cost, { cost: cost, c: c })))) : (React.createElement("p", { className: "g-mut" }, "This is as good as Brannoc can make it."))));
 }
 function SmithModal({ g, setTip }) {
@@ -23780,7 +25221,7 @@ function SmithModal({ g, setTip }) {
             ok: ["ok", `Success! ${res.name} is now +${res.to}.`],
             none: ["", `The refine failed. ${res.name} stays at +${res.from}.`],
             down: ["no", `The refine failed. ${res.name} dropped to +${res.to}.`],
-            brk: ["no", `${res.name} +${res.from} broke and is gone.`],
+            brk: ["no", `${res.name} +${res.from} broke. You can repair it below.`],
         }[res.what];
     return (React.createElement(Win, { g: g, title: "Brannoc's forge", w: 900, extra: React.createElement(Wallet, { c: c, mats: false }) },
         React.createElement("div", { className: "g-mats" },
@@ -23805,8 +25246,8 @@ function SmithModal({ g, setTip }) {
                 it ? (React.createElement("div", { className: "g-pan" },
                     React.createElement(ItemCard, { it: it, c: c, compare: false }),
                     React.createElement("div", { style: { padding: "0 14px 14px", display: "grid", gap: 12 } },
-                        React.createElement(RefinePanel, { key: it.id, g: g, it: it, say: say }),
-                        it.aff.length > 0 && (React.createElement("div", null,
+                        it.broken ? React.createElement(RepairPanel, { key: it.id, g: g, it: it }) : React.createElement(RefinePanel, { key: it.id, g: g, it: it, say: say }),
+                        !it.broken && it.aff.length > 0 && (React.createElement("div", null,
                             React.createElement("h3", { className: "g-h" }, "Reforge a property"),
                             React.createElement("div", { className: "g-btns" }, it.aff.map((a, i) => (React.createElement("button", { key: i, className: "g-btn sm", onClick: () => g.reforge(it.id, i) },
                                 STAT_NAME[a.k],
@@ -23817,7 +25258,7 @@ function SmithModal({ g, setTip }) {
                                 React.createElement(Cost, { cost: rf, c: c }))))))) : (React.createElement("div", { className: "g-note" }, "Bring Brannoc some gear."))))));
 }
 function ShopModal({ g, setTip }) {
-    const c = g.c, better = new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !better.has(x.id));
+    const c = g.c, better = new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !x.broken && !better.has(x.id));
     useEffect(() => {
         if (Date.now() - (g.stockT || 0) > 300000 || c.level > g.stockL + 1) {
             g.makeStock();
@@ -23874,7 +25315,8 @@ function ShopModal({ g, setTip }) {
             stone("oridecon", "Refines weapons at Brannoc's forge."),
             stone("elunium", "Refines armor, helms, boots, rings and relics."),
             stone("enriched", "Optional. Adds 10% to the chance of a risky refine."),
-            stone("hd", "Optional. A failed refine can't break the item.")),
+            stone("hd", "Optional. A failed refine can't break the item."),
+            stone("scroll", "Mends one broken item at Brannoc's forge.")),
         React.createElement("h3", { className: "g-h", style: { marginTop: 16 } },
             "Gear for a ",
             CLASSES[c.cls].name),
@@ -24017,81 +25459,6 @@ function RiftModal({ g }) {
                         React.createElement("td", null, mmss(r.time)))))))) : (React.createElement("p", { className: "g-mut" }, "No clears yet."))))));
 }
 /* ---- settings ---- */
-/* Copies, or opens the share sheet on a phone. Shows the link as text if neither is allowed. */
-function LinkButtons({ g, pri }) {
-    const S = g.saves, [msg, setMsg] = useState(""), [raw, setRaw] = useState(false), done = () => {
-        if (g.c) {
-            g.c.tips = { ...g.c.tips, link: 1 };
-            g.persist();
-        }
-    };
-    const copy = async () => {
-        try {
-            await navigator.clipboard.writeText(S.link());
-            setMsg("Copied. Keep it private.");
-            done();
-        }
-        catch (e) {
-            setRaw(true);
-            setMsg("Select the link and copy it.");
-        }
-    }, share = async () => {
-        try {
-            await navigator.share({ title: "My Gloamreach save", url: S.link() });
-            setMsg("Keep it private.");
-            done();
-        }
-        catch (e) {
-            if (e && e.name !== "AbortError")
-                copy();
-        }
-    }, can = typeof navigator !== "undefined" && !!navigator.share && g.touch;
-    return (React.createElement("div", null,
-        React.createElement("div", { className: "g-btns", style: { alignItems: "center" } },
-            can && (React.createElement("button", { className: "g-btn" + (pri ? " pri" : ""), onClick: share }, "Send my save link")),
-            React.createElement("button", { className: "g-btn" + (pri && !can ? " pri" : ""), onClick: copy }, "Copy my save link"),
-            React.createElement("span", { className: "g-mut", role: "status" }, msg)),
-        raw && (React.createElement("input", { id: "save-link", className: "g-in", style: { marginTop: 8 }, readOnly: true, value: S.link(), "aria-label": "Your save link", onFocus: (e) => e.target.select() }))));
-}
-/* What players see when the game already comes with a cloud set up. */
-function PlayerCloud({ g }) {
-    const S = g.saves, [v, setV] = useState(""), [msg, setMsg] = useState(""), [ask, setAsk] = useState(false), use = () => {
-        const s = slotFrom(v);
-        if (!s) {
-            setMsg("That doesn't look like a save link.");
-            return;
-        }
-        if (s === S.cfg.slot) {
-            setMsg("This device already uses that save.");
-            return;
-        }
-        setMsg("");
-        setV("");
-        S.invite.set(s);
-    };
-    return (React.createElement(React.Fragment, null,
-        React.createElement("div", null,
-            React.createElement("h3", { className: "g-h" }, "Your save link"),
-            React.createElement("p", { className: "g-mut", style: { marginBottom: 8 } }, "Open it on your other devices to play the same heroes there. Keep a copy too: it brings your heroes back if this browser clears its data. Anyone with the link can play your save, so don't share it."),
-            React.createElement(LinkButtons, { g: g })),
-        React.createElement("div", null,
-            React.createElement("h3", { className: "g-h" }, "Bring in a save"),
-            React.createElement("p", { className: "g-mut", style: { marginBottom: 8 } }, "Paste the save link from your other device. Use this after adding the game to your Home Screen."),
-            React.createElement("div", { className: "g-row" },
-                React.createElement("input", { id: "save-in", className: "g-in", style: { flex: 1 }, value: v, onChange: (e) => setV(e.target.value), onKeyDown: (e) => e.key === "Enter" && use(), placeholder: "Paste your save link", "aria-label": "Save link", autoComplete: "off", autoCapitalize: "off", spellCheck: false }),
-                React.createElement("button", { className: "g-btn", disabled: !v.trim(), onClick: use }, "Use it")),
-            msg && (React.createElement("p", { className: "g-mut", role: "status", style: { marginTop: 6 } }, msg))),
-        React.createElement("div", { className: "g-btns" }, ask ? (React.createElement(React.Fragment, null,
-            React.createElement("button", { className: "g-btn sm bad", onClick: async () => {
-                    setAsk(false);
-                    const ok = await S.setConfig({ slot: "auto" });
-                    setMsg(ok
-                        ? "New link ready. The old one no longer follows this device."
-                        : "New link ready. It will sync when you are back online.");
-                } }, "Replace my link"),
-            React.createElement("button", { className: "g-btn sm", onClick: () => setAsk(false) }, "Keep it"),
-            React.createElement("span", { className: "g-mut" }, "Your other devices will need the new link."))) : (React.createElement("button", { className: "g-btn sm", onClick: () => setAsk(true) }, "I shared my link by mistake")))));
-}
 /* Asked before a device joins the save behind a link, so a stray link never swaps anyone's heroes. */
 function InvitePrompt({ g }) {
     const S = g.saves, slot = useSignal(S.invite), [found, setFound] = useState(null), [busy, setBusy] = useState(false), look = useCallback(() => {
@@ -24142,11 +25509,10 @@ function InvitePrompt({ g }) {
                         React.createElement("button", { className: "g-btn", disabled: busy, onClick: no }, L.length ? "No, keep my own" : "Close")))))));
 }
 function KeepModal({ g }) {
-    return (React.createElement(Win, { g: g, title: "Keep your hero safe", w: 500 },
+    return (React.createElement(Win, { g: g, title: "Keep your hero safe", w: 520 },
         React.createElement("div", { className: "g-set" },
             React.createElement("p", null, "Your progress is in the cloud, but only this browser knows it is yours. Safari can clear that after a week without a visit."),
-            React.createElement("p", { className: "g-mut" }, "Send yourself your save link once. It brings your hero back, and it lets you play on your other devices."),
-            React.createElement(LinkButtons, { g: g, pri: true }),
+            React.createElement(EmailLink, { g: g }),
             React.createElement("div", { className: "g-btns" },
                 React.createElement("button", { className: "g-btn sm", onClick: () => g.modal(null) }, "Later")))));
 }
@@ -24155,7 +25521,7 @@ function CloudTab({ g }) {
     const test = async () => {
         setBusy(true);
         setRes(null);
-        setRes(await S.test(f));
+        setRes(await S.test(simple ? { ...f, slot: S.cfg.slot } : f));
         setBusy(false);
     }, save = async () => {
         if (isSecretKey(f.key)) {
@@ -24164,7 +25530,11 @@ function CloudTab({ g }) {
         }
         setBusy(true);
         setRes(null);
-        const ok = await S.setConfig({ url: f.url.trim(), key: f.key.trim(), slot: slotFrom(f.slot) || f.slot.trim() || DEFAULT_SAVE_SLOT });
+        const ok = await S.setConfig({
+            url: f.url.trim(),
+            key: f.key.trim(),
+            slot: simple ? S.cfg.slot : slotFrom(f.slot) || f.slot.trim() || DEFAULT_SAVE_SLOT,
+        });
         setBusy(false);
         setRes(ok && S.provider instanceof SupabaseProvider
             ? { ok: true, msg: "Saved. Progress now syncs through Supabase." }
@@ -24188,7 +25558,7 @@ function CloudTab({ g }) {
             " ",
             st.detail),
         S.sandbox && (React.createElement("div", { className: "g-note" }, "You are playing inside claude.ai, which blocks calls to other sites. Here, saves sync between your devices through this page's own private storage. Supabase takes over when you host the game yourself.")),
-        simple && React.createElement(PlayerCloud, { g: g }),
+        simple && React.createElement(EmailLink, { g: g }),
         simple && (React.createElement("button", { className: "g-btn sm", style: { justifySelf: "start" }, onClick: () => setAdv(!adv), "aria-expanded": adv },
             adv ? "Hide" : "Show",
             " project settings")),
@@ -24199,10 +25569,10 @@ function CloudTab({ g }) {
             React.createElement("div", null,
                 React.createElement("label", { htmlFor: "sb-key" }, "Anon or publishable key"),
                 React.createElement("input", { id: "sb-key", className: "g-in", value: f.key, onChange: set("key"), placeholder: "eyJ... or sb_publishable_...", autoComplete: "off", autoCapitalize: "off", spellCheck: false })),
-            React.createElement("div", null,
+            !simple && (React.createElement("div", null,
                 React.createElement("label", { htmlFor: "sb-slot" }, "Save slot ID"),
                 React.createElement("input", { id: "sb-slot", className: "g-in", value: f.slot, onChange: set("slot"), autoComplete: "off", autoCapitalize: "off", spellCheck: false }),
-                React.createElement("p", { className: "g-mut", style: { marginTop: 4 } }, "Use the same slot on every device. Anyone who has your key and slot ID can read this save, so make the ID hard to guess.")),
+                React.createElement("p", { className: "g-mut", style: { marginTop: 4 } }, "Use the same slot on every device. Anyone who has your key and slot ID can read this save, so make the ID hard to guess."))),
             React.createElement("div", { className: "g-btns" },
                 React.createElement("button", { className: "g-btn", disabled: busy, onClick: test }, "Test connection"),
                 React.createElement("button", { className: "g-btn pri", disabled: busy, onClick: save }, "Save and connect"),
@@ -24235,6 +25605,15 @@ function SavesTab({ g }) {
             setMsg("Copy the text from the box");
         }
     }, load = () => {
+        const old = /[#?&]save=/.test(code) && slotFrom(code);
+        if (old) {
+            setCode("");
+            if (old === S.cfg.slot)
+                setMsg("This device already uses that save.");
+            else
+                S.invite.set(old);
+            return;
+        }
         try {
             const d = S.clean(JSON.parse(code));
             if (!Object.keys(d.chars).length)
@@ -24314,7 +25693,7 @@ function SavesTab({ g }) {
                 !L.length && React.createElement("p", { className: "g-mut" }, "The last three are kept automatically once you start playing."))),
         React.createElement("div", null,
             React.createElement("h3", { className: "g-h" }, "Move a save by hand"),
-            React.createElement("textarea", { id: "save-code", className: "g-in g-scroll", style: { height: 76, padding: 9 }, value: code, onChange: (e) => setCode(e.target.value), placeholder: "Paste a save code here", "aria-label": "Save code" }),
+            React.createElement("textarea", { id: "save-code", className: "g-in g-scroll", style: { height: 76, padding: 9 }, value: code, onChange: (e) => setCode(e.target.value), placeholder: "Paste a save code, or an old save link", "aria-label": "Save code" }),
             React.createElement("div", { className: "g-btns", style: { marginTop: 8, alignItems: "center" } },
                 React.createElement("button", { className: "g-btn sm", onClick: copy }, "Copy save code"),
                 React.createElement("button", { className: "g-btn sm", disabled: !code.trim(), onClick: load }, "Import"),
@@ -24403,6 +25782,7 @@ function SettingsModal({ g }) {
                 ["Dodge-roll", "Space"],
                 ["Next target", "Tab"],
                 ["Interact", "F"],
+                ["Auto-attack", "R"],
                 ["Health potion", "Q"],
                 ["Elixir", "E"],
                 ["Character", "C"],
