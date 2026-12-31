@@ -1,6 +1,6 @@
 # Gloamreach
 
-A dark-fantasy action MMORPG that runs in the browser. Up to 16 players share one world, on a Mac or an iPhone, with nothing to install.
+A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painted 2.5D style. Up to 16 players share one world, on a Mac or an iPhone, with nothing to install.
 
 **Play:** https://joms09.github.io/gloamreach/
 
@@ -11,6 +11,7 @@ A dark-fantasy action MMORPG that runs in the browser. Up to 16 players share on
 | `index.html` | The whole game, ready to serve. GitHub Pages publishes this file. |
 | `Gloamreach.jsx` | The same game as one readable React component. |
 | `server/` | The relay: a small WebSocket server that passes movement and combat between players. |
+| `test/lease.js` | A short three-player check that enemies always have exactly one host. It loads helper files (`mp.js`, `play.js` and others) that are not in this repository. |
 
 ## How multiplayer works
 
@@ -21,7 +22,7 @@ Two connections share the work.
 
 Supabase counts a message once when it is sent and once more for each player who receives it. Ten players at 8 Hz come to about 800 a second, and the Free plan allows 100. So Supabase only carries movement when a player cannot reach the relay, and then at a reduced rate that stays under the limit.
 
-Each player's device decides where its own hero is and whether it was hit. Enemies are run by one nearby player at a time and handed over when that player leaves. There is no server-side cheat protection, so share the link with people you trust.
+Each player's device decides where its own hero is and whether it was hit. Enemies are run by one nearby player at a time and handed over when that player leaves. That player confirms them about once a second; if the confirmations stop, the lowest player ID nearby takes over. There is no server-side cheat protection, so share the link with people you trust.
 
 Rifts are solo. When nobody else is online, simulated players fill the town.
 
