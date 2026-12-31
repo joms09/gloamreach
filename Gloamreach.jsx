@@ -1041,7 +1041,7 @@ const STORY = [
     target: "upgrade",
     need: 1,
     title: "A Better Edge",
-    text: "Take a weapon to Brannoc the blacksmith and have him upgrade it.",
+    text: "Take a weapon to Brannoc the blacksmith and have him refine it. He needs one Oridecon; Sefa sells more.",
     xp: 0.8,
     gold: 120,
   },
@@ -1422,15 +1422,34 @@ function rollItem(o) {
 }
 const itemValue = (it) => Math.round((8 + it.ilvl * 5) * [1, 2, 4.5, 11, 30][it.rar] * (1 + (it.up || 0) * 0.15));
 const buyPrice = (it) => itemValue(it) * 5;
-const MAX_UP = 10;
-const upgradeCost = (it) => {
-  const u = (it.up || 0) + 1;
-  return {
-    gold: Math.round(28 * (1 + it.ilvl * 0.32) * (1 + it.rar * 0.45) * Math.pow(u, 1.45)),
-    ore: Math.ceil(1 + u * 0.9 + it.rar * 0.5),
-    essence: u > 5 ? (u - 5) * 2 * (1 + it.rar) : 0,
-  };
+/* ---- Refining, +1 to +15. A weapon's level (1 to 4) comes from its item level; all other gear follows the armor rule.
+   Up to the safe limit it always works. Past it, each step is harder and a failure hurts more. ---- */
+const MAX_UP = 15,
+  REFINE_SAFE = [4, 7, 6, 5, 4]; // armor, then weapon Lv. 1 to 4
+const REFINE_OK = [0.6, 0.5, 0.4, 0.4, 0.3, 0.25, 0.2, 0.2, 0.15, 0.1, 0.1];
+const weaponLv = (it) => (it.slot !== "weapon" ? 0 : it.ilvl < 8 ? 1 : it.ilvl < 16 ? 2 : it.ilvl < 24 ? 3 : 4);
+const refineSafe = (it) => REFINE_SAFE[weaponLv(it)];
+const refineStone = (it) => (it.slot === "weapon" ? "oridecon" : "elunium");
+/* Chances that add up to 1. An Enriched catalyst adds 10 points of success; an HD catalyst turns breaking into losing one level. */
+function refineOdds(it, cat) {
+  const k = (it.up || 0) + 1 - refineSafe(it);
+  if (k <= 0) return { ok: 1, none: 0, down: 0, brk: 0, safe: true };
+  const ok = REFINE_OK[Math.min(k, REFINE_OK.length) - 1] + (cat === "enriched" ? 0.1 : 0),
+    fail = 1 - ok,
+    b = fail * Math.min(0.6, 0.1 * (k - 1)),
+    d = (fail - b) / 2,
+    hd = cat === "hd";
+  return { ok, none: d, down: hd ? d + b : d, brk: hd ? 0 : b, safe: false };
+}
+const refineCost = (it, cat) => {
+  const u = (it.up || 0) + 1,
+    c = { gold: Math.round(22 * (1 + it.ilvl * 0.32) * (1 + it.rar * 0.45) * Math.pow(u, 1.45)), [refineStone(it)]: 1 };
+  if (cat && u > refineSafe(it)) c[cat] = 1;
+  return c;
 };
+const MATS = ["ore", "herb", "essence", "oridecon", "elunium", "enriched", "hd"],
+  SMELT = 5;
+const STONE_PRICE = { oridecon: 60, elunium: 60, enriched: 300, hd: 600 };
 const reforgeCost = (it) => ({
   gold: Math.round(45 * (1 + it.ilvl * 0.35) * (1 + it.rar * 0.6)),
   herb: 1 + it.rar,
@@ -1505,7 +1524,7 @@ function newCharacter(cls, name) {
     tal: {},
     gear: starterGear(cls),
     bag: [],
-    mats: { ore: 3, herb: 0, essence: 0 },
+    mats: { ore: 3, herb: 0, essence: 0, oridecon: 2, elunium: 1, enriched: 0, hd: 0 },
     pots: { hp: 5, en: 3 },
     story: 0,
     storyHave: 0,
@@ -1527,7 +1546,8 @@ function repairCharacter(c) {
   const d = newCharacter(c.cls, c.name),
     out = { ...d, ...c };
   out.attr = { ...d.attr, ...(c.attr || {}) };
-  out.mats = { ...d.mats, ...(c.mats || {}) };
+  out.mats = { ...(c.mats || {}) };
+  for (const k of MATS) out.mats[k] = Math.max(0, Math.floor(+out.mats[k] || 0));
   out.pots = { ...d.pots, ...(c.pots || {}) };
   out.rift = { ...d.rift, ...(c.rift || {}) };
   out.way = { ...d.way, ...(c.way || {}) };
@@ -9298,6 +9318,58 @@ const ICONS = {
     g.arc(32, 24, 4.4, 0, TAU);
     g.fill();
   },
+  oridecon(g) {
+    [
+      [22, 40, -0.35, 26, 8],
+      [42, 42, 0.4, 24, 8],
+      [32, 48, 0.02, 40, 11],
+    ].forEach(([x, y, a, l, w]) => crystalShape(g, x, y + 8, a, l, w, ["#2f4f8a", "#4a78b8", "#7faee0", "#c4e2fa", "#ffffff"]));
+  },
+  elunium(g) {
+    facet(g, seeded(12), 31, 38, 23, 19, ["#8a6a34", "#b8924c", "#e0bd72", "#f6e0a4", "#fffbe6"], 9, 0.9);
+    facet(g, seeded(13), 45, 24, 11, 10, ["#b8924c", "#e0bd72", "#f6e0a4", "#fffbe6", "#ffffff"], 7, 0.9);
+  },
+  enriched(g) {
+    glowDot(g, 32, 34, 28, "#a8e070", 0.8);
+    g.fillStyle = "#5f9a3a";
+    g.beginPath();
+    g.arc(32, 38, 18, 0, TAU);
+    g.fill();
+    g.fillStyle = "#c4ea8c";
+    g.beginPath();
+    g.arc(27, 33, 8, 0, TAU);
+    g.fill();
+    g.strokeStyle = "#fffbe6";
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(32, 30);
+    g.lineTo(32, 46);
+    g.moveTo(24, 38);
+    g.lineTo(40, 38);
+    g.stroke();
+    g.fillStyle = "#e6b85c";
+    g.fillRect(25, 12, 14, 9);
+  },
+  hd(g) {
+    g.fillStyle = "#a05a9a";
+    g.beginPath();
+    g.moveTo(32, 8);
+    g.lineTo(52, 16);
+    g.quadraticCurveTo(52, 44, 32, 58);
+    g.quadraticCurveTo(12, 44, 12, 16);
+    g.closePath();
+    g.fill();
+    g.fillStyle = "#e8b4dc";
+    g.beginPath();
+    g.moveTo(32, 15);
+    g.lineTo(45, 21);
+    g.quadraticCurveTo(45, 40, 32, 50);
+    g.closePath();
+    g.fill();
+    g.fillStyle = "#fffbe6";
+    poly(g, [32, 22, 39, 32, 32, 42, 25, 32]);
+    g.fill();
+  },
   essence(g) {
     glowDot(g, 32, 32, 34, "#56e0d0", 0.9);
     g.fillStyle = "#2f9c98";
@@ -16003,7 +16075,7 @@ Object.assign(Game.prototype, {
     });
     if (!n) return;
     c.gold += g;
-    this.toast(`Sold ${n} for ${fmt(g)} gold`, "mat");
+    this.toast(`Sold ${n} for ${fmt(g)} Zeny`, "mat");
     this.act("gold");
   },
   findItem(id) {
@@ -16022,27 +16094,48 @@ Object.assign(Game.prototype, {
   },
   pay(cost) {
     const c = this.c;
-    if (
-      c.gold < (cost.gold || 0) ||
-      c.mats.ore < (cost.ore || 0) ||
-      c.mats.herb < (cost.herb || 0) ||
-      c.mats.essence < (cost.essence || 0)
-    ) {
+    if (c.gold < (cost.gold || 0) || MATS.some((m) => c.mats[m] < (cost[m] || 0))) {
       this.toast("You don't have the materials for that", "warn");
       this.snd.play("deny");
       return false;
     }
     c.gold -= cost.gold || 0;
-    for (const m of ["ore", "herb", "essence"]) c.mats[m] -= cost[m] || 0;
+    for (const m of MATS) c.mats[m] -= cost[m] || 0;
     return true;
   },
-  upgrade(id) {
+  /* One refine attempt. Returns what happened, for the forge to show: ok, none, down or brk. */
+  refine(id, cat, roll = R()) {
     const it = this.findItem(id);
-    if (!it || it.up >= MAX_UP || !this.pay(upgradeCost(it))) return;
-    this.replaceItem({ ...it, up: (it.up || 0) + 1 });
-    this.quest("craft", "upgrade", "hub");
-    this.toast(`${it.name} is now +${(it.up || 0) + 1}`, "quest");
-    this.act("forge", it.rar >= 2);
+    if (!it || (it.up || 0) >= MAX_UP) return null;
+    const from = it.up || 0,
+      o = refineOdds(it, cat);
+    if (!this.pay(refineCost(it, cat))) return null;
+    const what = roll < o.ok ? "ok" : roll < o.ok + o.brk ? "brk" : roll < o.ok + o.brk + o.down ? "down" : "none",
+      to = what === "ok" ? from + 1 : what === "down" ? Math.max(0, from - 1) : from,
+      c = this.c;
+    if (what === "brk") {
+      for (const s of SLOTS) if (c.gear[s] && c.gear[s].id === id) c.gear = { ...c.gear, [s]: null };
+      c.bag = c.bag.filter((x) => x.id !== id);
+      this.recalc();
+    } else if (to !== from) this.replaceItem({ ...it, up: to });
+    if (what === "ok") this.quest("craft", "upgrade", "hub");
+    this.act(what === "ok" ? "forge" : "deny", true);
+    this.persist(true);
+    return { what, from, to, name: it.name };
+  },
+  stonePrice(k) {
+    return Math.round(STONE_PRICE[k] * (1 + this.c.level * 0.16));
+  },
+  buyStone(k, n = 1) {
+    if (!this.pay({ gold: this.stonePrice(k) * n })) return;
+    this.c.mats[k] += n;
+    this.act("gold", true);
+  },
+  smelt(k) {
+    if (!this.pay({ ore: SMELT })) return;
+    this.c.mats[k] += 1;
+    this.toast(`+1 ${MAT_NAME[k]}`, "mat");
+    this.act("forge", true);
   },
   reforge(id, k) {
     const it = this.findItem(id);
@@ -16164,7 +16257,15 @@ Object.assign(Game.prototype, {
     this.act("open", true);
   },
 });
-const MAT_NAME = { ore: "Gloamsteel ore", herb: "Moonpetal", essence: "Essence" };
+const MAT_NAME = {
+  ore: "Gloamsteel ore",
+  herb: "Moonpetal",
+  essence: "Essence",
+  oridecon: "Oridecon",
+  elunium: "Elunium",
+  enriched: "Enriched catalyst",
+  hd: "HD catalyst",
+};
 
 /* ============================ 10. INPUT ==================================== */
 
@@ -22210,6 +22311,10 @@ const CSS = `
 .g-share{font-size:14.5px;color:var(--mut)}.g-share b{display:inline-block;margin-right:6px;padding:1px 9px 2px;border-radius:9px;background:#e6edc4;border:1px solid #9ab060;color:#3f5a1c}
 @media(max-width:760px){.g-top{top:calc(140px + var(--st))}.touch .g-chat{top:calc(203px + var(--st))}}
 @media(max-height:520px){.g-top{top:calc(8px + var(--st))}.touch .g-chat{top:auto}.touch .g-track,.touch .g-rift{top:calc(133px + var(--st))}}
+/* refining */
+.g-mats{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px;padding:8px 11px;border-radius:6px;background:rgba(255,250,234,.72);border:1px solid rgba(150,104,50,.32)}
+.g-odds{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;margin-top:8px}.g-odds div{display:grid;justify-items:center;padding:4px 3px 5px;border-radius:6px;border:1px solid rgba(150,104,50,.4);background:#fffaf0;line-height:1.15;text-align:center}.g-odds b{font-size:18px}.g-odds small{font-size:12.5px;color:var(--mut)}.g-odds .ok{background:#e6edc4}.g-odds .down{background:#fbe3bd}.g-odds .brk{background:#f6cfc4}
+.g-win .g-res{font-size:16px;animation:gwin .22s both}.g-win .g-res.ok{background:#e6edc4}.g-win .g-res.no{background:#f6cfc4;color:#7a2620}
 `;
 
 /* ---- small shared pieces ---- */
@@ -22330,7 +22435,7 @@ const Wallet = ({ c, mats = true }) => (
       {fmt(c.gold)}
     </span>
     {mats &&
-      ["ore", "herb", "essence"].map((m) => (
+      (Array.isArray(mats) ? mats : ["ore", "herb", "essence"]).map((m) => (
         <span key={m} title={MAT_NAME[m]}>
           <img src={iconUrl(m)} alt={MAT_NAME[m]} />
           {c.mats[m]}
@@ -22346,7 +22451,7 @@ const Cost = ({ cost, c }) => (
         {fmt(cost.gold)}
       </span>
     )}
-    {["ore", "herb", "essence"].map(
+    {MATS.map(
       (m) =>
         cost[m] > 0 && (
           <span key={m} className={c.mats[m] < cost[m] ? "g-dn" : ""}>
@@ -22781,7 +22886,7 @@ function Tracker({ g }) {
             <p>
               <span>
                 {s.kind === "craft"
-                  ? "Upgrade gear at the forge"
+                  ? "Refine gear at the forge"
                   : s.kind === "dungeon"
                     ? "Clear a Mythic Rift"
                     : s.kind === "boss"
@@ -24355,22 +24460,131 @@ function PlayersModal({ g }) {
   );
 }
 /* ---- town ---- */
+/* What one refine would do, how likely it is, and what the last one did. */
+function RefinePanel({ g, it, say }) {
+  const c = g.c,
+    [cat, setCat] = useState(""),
+    [sure, setSure] = useState(false),
+    up = it.up || 0,
+    wl = weaponLv(it),
+    safe = refineSafe(it),
+    nx = up < MAX_UP ? { ...it, up: up + 1 } : null,
+    risky = up >= safe,
+    use = risky ? cat : "",
+    o = refineOdds(it, use),
+    cost = refineCost(it, use),
+    pc = (v) => Math.round(v * 100) + "%";
+  useEffect(() => {
+    setSure(false);
+  }, [it.id, up, cat]);
+  const go = () => {
+    if (o.brk > 0 && !sure) {
+      setSure(true);
+      return;
+    }
+    setSure(false);
+    say(g.refine(it.id, use));
+  };
+  return (
+    <div>
+      <h3 className="g-h">Refine</h3>
+      <p className="g-mut">
+        {wl ? `Weapon Lv. ${wl}` : "Armor rule"}. Safe up to +{safe}, highest +{MAX_UP}.
+      </p>
+      {nx ? (
+        <>
+          <p>
+            {Object.keys(baseStats(it))
+              .map((k) => `${STAT_NAME[k]} ${statText(k, baseStats(it)[k])} to ${statText(k, baseStats(nx)[k])}`)
+              .join(", ")}
+          </p>
+          <div className="g-odds">
+            {[
+              ["ok", "Success", o.ok],
+              ["none", "No change", o.none],
+              ["down", "Drops to +" + Math.max(0, up - 1), o.down],
+              ["brk", "Breaks", o.brk],
+            ]
+              .filter((x) => x[0] === "ok" || (risky && (x[2] > 0 || x[0] === "brk")))
+              .map(([k, t, v]) => (
+                <div key={k} className={k}>
+                  <b>{pc(v)}</b>
+                  <small>{t}</small>
+                </div>
+              ))}
+          </div>
+          {risky && (
+            <div style={{ margin: "8px 0" }}>
+              <Seg
+                label="Catalyst"
+                v={cat}
+                set={setCat}
+                opts={[
+                  ["", "No catalyst"],
+                  ["enriched", "Enriched", `+10% success (${c.mats.enriched})`],
+                  ["hd", "HD", `Can't break (${c.mats.hd})`],
+                ]}
+              />
+            </div>
+          )}
+          <div className="g-btns" style={{ alignItems: "center", marginTop: 7 }}>
+            <button className={"g-btn " + (sure ? "bad" : "pri")} onClick={go}>
+              {sure ? `${pc(o.brk)} chance to lose it. Refine anyway` : `Refine to +${up + 1}`}
+            </button>
+            {sure && (
+              <button className="g-btn sm" onClick={() => setSure(false)}>
+                Cancel
+              </button>
+            )}
+            <Cost cost={cost} c={c} />
+          </div>
+        </>
+      ) : (
+        <p className="g-mut">This is as good as Brannoc can make it.</p>
+      )}
+    </div>
+  );
+}
 function SmithModal({ g, setTip }) {
+  void setTip;
   const c = g.c,
     all = [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag],
     [sel, setSel] = useState(all[0] && all[0].id),
+    [res, setRes] = useState(null),
     it = g.findItem(sel) || all[0],
-    up = it && upgradeCost(it),
     rf = it && reforgeCost(it),
-    nx = it && it.up < MAX_UP ? { ...it, up: it.up + 1 } : null;
+    pickIt = (id) => {
+      setSel(id);
+      setRes(null);
+    },
+    say = (r) => {
+      if (r) setRes({ ...r, n: uid() });
+    },
+    T0 =
+      res &&
+      {
+        ok: ["ok", `Success! ${res.name} is now +${res.to}.`],
+        none: ["", `The refine failed. ${res.name} stays at +${res.from}.`],
+        down: ["no", `The refine failed. ${res.name} dropped to +${res.to}.`],
+        brk: ["no", `${res.name} +${res.from} broke and is gone.`],
+      }[res.what];
   return (
-    <Win g={g} title="Brannoc's forge" w={900} extra={<Wallet c={c} />}>
+    <Win g={g} title="Brannoc's forge" w={900} extra={<Wallet c={c} mats={false} />}>
+      <div className="g-mats">
+        <Wallet c={c} mats={MATS} />
+        <button className="g-btn sm" disabled={c.mats.ore < SMELT} onClick={() => g.smelt("oridecon")}>
+          {SMELT} ore to Oridecon
+        </button>
+        <button className="g-btn sm" disabled={c.mats.ore < SMELT} onClick={() => g.smelt("elunium")}>
+          {SMELT} ore to Elunium
+        </button>
+      </div>
       <div className="g-cols">
         <div>
           <h3 className="g-h">Equipped</h3>
           <div className="g-grid">
             {SLOTS.map(
-              (s) => c.gear[s] && <ItemBtn key={s} it={c.gear[s]} on={it && it.id === c.gear[s].id} onClick={() => setSel(c.gear[s].id)} />
+              (s) => c.gear[s] && <ItemBtn key={s} it={c.gear[s]} on={it && it.id === c.gear[s].id} onClick={() => pickIt(c.gear[s].id)} />
             )}
           </div>
           <h3 className="g-h" style={{ marginTop: 13 }}>
@@ -24381,57 +24595,45 @@ function SmithModal({ g, setTip }) {
               {[...c.bag]
                 .sort((a, b) => b.rar - a.rar || b.ilvl - a.ilvl)
                 .map((x) => (
-                  <ItemBtn key={x.id} it={x} on={it && it.id === x.id} onClick={() => setSel(x.id)} />
+                  <ItemBtn key={x.id} it={x} on={it && it.id === x.id} onClick={() => pickIt(x.id)} />
                 ))}
             </div>
           ) : (
             <p className="g-mut">Nothing in here yet.</p>
           )}
         </div>
-        {it ? (
-          <div className="g-pan">
-            <ItemCard it={it} c={c} compare={false} />
-            <div style={{ padding: "0 14px 14px", display: "grid", gap: 12 }}>
-              <div>
-                <h3 className="g-h">Upgrade</h3>
-                {nx ? (
-                  <>
-                    <p className="g-mut">
-                      {Object.keys(baseStats(it))
-                        .map((k) => `${STAT_NAME[k]} ${statText(k, baseStats(it)[k])} to ${statText(k, baseStats(nx)[k])}`)
-                        .join(", ")}
-                    </p>
-                    <div className="g-btns" style={{ alignItems: "center", marginTop: 7 }}>
-                      <button className="g-btn pri" onClick={() => g.upgrade(it.id)}>
-                        Upgrade to +{it.up + 1}
-                      </button>
-                      <Cost cost={up} c={c} />
+        <div style={{ display: "grid", gap: 10, alignContent: "start" }}>
+          {T0 && (
+            <div key={res.n} className={"g-note g-res " + T0[0]} role="status">
+              <b>{T0[1]}</b>
+            </div>
+          )}
+          {it ? (
+            <div className="g-pan">
+              <ItemCard it={it} c={c} compare={false} />
+              <div style={{ padding: "0 14px 14px", display: "grid", gap: 12 }}>
+                <RefinePanel key={it.id} g={g} it={it} say={say} />
+                {it.aff.length > 0 && (
+                  <div>
+                    <h3 className="g-h">Reforge a property</h3>
+                    <div className="g-btns">
+                      {it.aff.map((a, i) => (
+                        <button key={i} className="g-btn sm" onClick={() => g.reforge(it.id, i)}>
+                          {STAT_NAME[a.k]} +{statText(a.k, affVal(it, a))}
+                        </button>
+                      ))}
                     </div>
-                  </>
-                ) : (
-                  <p className="g-mut">This is as good as Brannoc can make it.</p>
+                    <p className="g-mut" style={{ marginTop: 6, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      Each reroll costs <Cost cost={rf} c={c} />
+                    </p>
+                  </div>
                 )}
               </div>
-              {it.aff.length > 0 && (
-                <div>
-                  <h3 className="g-h">Reforge a property</h3>
-                  <div className="g-btns">
-                    {it.aff.map((a, i) => (
-                      <button key={i} className="g-btn sm" onClick={() => g.reforge(it.id, i)}>
-                        {STAT_NAME[a.k]} +{statText(a.k, affVal(it, a))}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="g-mut" style={{ marginTop: 6, display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    Each reroll costs <Cost cost={rf} c={c} />
-                  </p>
-                </div>
-              )}
             </div>
-          </div>
-        ) : (
-          <div className="g-note">Bring Brannoc some gear.</div>
-        )}
+          ) : (
+            <div className="g-note">Bring Brannoc some gear.</div>
+          )}
+        </div>
       </div>
     </Win>
   );
@@ -24470,11 +24672,41 @@ function ShopModal({ g, setTip }) {
       </div>
     </div>
   );
+  const stone = (k, t) => (
+    <div className="g-li pot">
+      <div style={{ width: 44, flex: "none" }}>
+        <img src={iconUrl(k)} alt="" width="44" height="44" />
+      </div>
+      <div>
+        <h4>
+          {MAT_NAME[k]} <span className="g-mut">({c.mats[k]})</span>
+        </h4>
+        <p className="g-mut">{t}</p>
+      </div>
+      <div className="g-btns" style={{ flex: "none", justifyContent: "flex-end" }}>
+        <button className="g-btn sm" onClick={() => g.buyStone(k)}>
+          {fmt(g.stonePrice(k))}z
+        </button>
+        <button className="g-btn sm" onClick={() => g.buyStone(k, 5)}>
+          5 for {fmt(g.stonePrice(k) * 5)}z
+        </button>
+      </div>
+    </div>
+  );
   return (
     <Win g={g} title="Sefa's stall" w={840} extra={<Wallet c={c} />}>
       <div className="g-list">
         {pot("hp", "Health potion", "Restores 45% of your health.")}
         {pot("en", "Elixir", "Refills your resource and stamina, and boosts damage.")}
+      </div>
+      <h3 className="g-h" style={{ marginTop: 16 }}>
+        Refining ores
+      </h3>
+      <div className="g-list">
+        {stone("oridecon", "Refines weapons at Brannoc's forge.")}
+        {stone("elunium", "Refines armor, helms, boots, rings and relics.")}
+        {stone("enriched", "Optional. Adds 10% to the chance of a risky refine.")}
+        {stone("hd", "Optional. A failed refine can't break the item.")}
       </div>
       <h3 className="g-h" style={{ marginTop: 16 }}>
         Gear for a {CLASSES[c.cls].name}

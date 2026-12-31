@@ -13,6 +13,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `server/` | The relay: a small WebSocket server that passes movement and combat between players. |
 | `test/lease.js` | A short three-player check that enemies always have exactly one host. It loads helper files (`mp.js`, `play.js` and others) that are not in this repository. |
 | `test/jobs.js` | Checks jobs, old saves and the GM panel's limits. Needs the same helper files. |
+| `test/refine.js` | Checks refining, the ore shop and old saves. Needs the same helper files. |
 
 ## How multiplayer works
 
