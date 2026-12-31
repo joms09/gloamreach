@@ -1317,6 +1317,145 @@ const RIFT_NAMES = [
   "The Hollow Court",
 ];
 
+/* ---- Properties. Attacker's property against the defender's; anything not listed is 100%. ---- */
+const ELEMENTS = {
+  neutral: { name: "Neutral", color: "#a89a84" },
+  fire: { name: "Fire", color: "#e2643a" },
+  water: { name: "Water", color: "#3f8fd0" },
+  wind: { name: "Wind", color: "#58a84a" },
+  earth: { name: "Earth", color: "#a87a3a" },
+  shadow: { name: "Shadow", color: "#7a4fa8" },
+  holy: { name: "Holy", color: "#d9a52e" },
+  ghost: { name: "Ghost", color: "#5fa8a4" },
+};
+const EL_STRONG = { fire: "earth", earth: "wind", wind: "water", water: "fire", holy: "shadow", shadow: "holy", ghost: "ghost" },
+  EL_WEAK = { fire: "water", water: "wind", wind: "earth", earth: "fire", neutral: "ghost" };
+const elMul = (a, d) => (EL_STRONG[a] === d ? 1.25 : EL_WEAK[a] === d || (a === d && a !== "neutral") ? 0.8 : 1);
+const elOf = (e) => ((e && (e.bd || e.def)) || {}).el || "neutral";
+const weakTo = (el) => Object.keys(EL_STRONG).find((k) => EL_STRONG[k] === el);
+for (const [k, el] of Object.entries({
+  wolf: "neutral",
+  thorn: "earth",
+  treant: "earth",
+  wisp: "ghost",
+  ghoul: "shadow",
+  imp: "fire",
+  brute: "fire",
+  shard: "water",
+  sentinel: "holy",
+  stalker: "shadow",
+  golem: "neutral",
+}))
+  if (ENEMIES[k]) ENEMIES[k].el = el;
+
+/* ---- MVPs. The three world wyrms respawn in the open world. The others live in solo dungeons and return on a timer per hero. ---- */
+Object.assign(BOSSES, {
+  tidewyrm: {
+    name: "Maruvel, the Tide Cantor",
+    zone: "rift",
+    rig: "wyrm",
+    hp: 46,
+    dmg: 1.6,
+    segs: 15,
+    col: "#5ab4d8",
+    pool: "crystal",
+    moves: ["spiral", "rain", "breath", "grid", "novaring"],
+  },
+  galewyrm: {
+    name: "Sirrocai, the Storm Herald",
+    zone: "rift",
+    rig: "wyrm",
+    hp: 50,
+    dmg: 1.7,
+    segs: 16,
+    col: "#8fd06a",
+    pool: "crystal",
+    moves: ["charge", "grid", "beams", "spiral", "donut"],
+  },
+  hollowking: {
+    name: "Oswin, the Hollow Regent",
+    zone: "rift",
+    rig: "tyrant",
+    hp: 54,
+    dmg: 1.8,
+    col: "#7fd8cc",
+    skin: "ghost",
+    moves: ["fists", "grid", "cross", "spiral", "donut", "novaring"],
+  },
+});
+for (const [k, el] of Object.entries({
+  thornwyrm: "earth",
+  cinderwyrm: "fire",
+  prismwyrm: "holy",
+  tyrant: "neutral",
+  tidewyrm: "water",
+  galewyrm: "wind",
+  hollowking: "ghost",
+})) {
+  BOSSES[k].id = k;
+  BOSSES[k].el = el;
+  BOSSES[k].mvp = k !== "tyrant";
+}
+const MVP_WORLD_CD = 300,
+  MVP_DUNGEONS = [
+    { id: "tidewyrm", name: "The Sunken Choir", lv: 10, cd: 600 },
+    { id: "galewyrm", name: "Stormspire Hollow", lv: 18, cd: 900 },
+    { id: "hollowking", name: "The Regent's Rest", lv: 25, cd: 1200 },
+  ];
+const mvpLeft = (c, d) => Math.max(0, Math.ceil(d.cd - (Date.now() - ((c.mvp && c.mvp[d.id]) || 0)) / 1000));
+
+/* ---- Cards. tag: the only kind of gear a card fits. stat: % or points, el: attack property, res: less damage taken from
+   a property, vs: more damage to a property. Fixed values, no rolls. ---- */
+const CARD_TAGS = {
+  weapon: { name: "Weapon", slots: ["weapon"] },
+  armor: { name: "Armor", slots: ["armor", "helm"] },
+  garment: { name: "Garment", slots: ["boots"] },
+  accessory: { name: "Accessory", slots: ["ring", "relic"] },
+};
+const CARDS = {
+  wolf: { tag: "weapon", stat: { crit: 4 } },
+  thorn: { tag: "accessory", stat: { hp: 4, regen: 2 } },
+  treant: { tag: "armor", stat: { hp: 6 }, res: { earth: 20 } },
+  wisp: { tag: "garment", stat: { speed: 3 }, res: { ghost: 20 } },
+  ghoul: { tag: "weapon", stat: { leech: 2 }, vs: { holy: 15 } },
+  imp: { tag: "weapon", stat: { dmg: 3 }, el: "fire" },
+  brute: { tag: "armor", stat: { hp: 4 }, res: { fire: 25 } },
+  shard: { tag: "weapon", stat: { crit: 2 }, el: "water" },
+  sentinel: { tag: "accessory", stat: { haste: 5 } },
+  stalker: { tag: "garment", stat: { speed: 4 }, res: { shadow: 20 } },
+  golem: { tag: "armor", stat: { hp: 5 }, res: { neutral: 10 } },
+  thornwyrm: { tag: "weapon", stat: { dmg: 8 }, el: "earth" },
+  cinderwyrm: { tag: "accessory", stat: { dmg: 6, critDmg: 15 } },
+  prismwyrm: { tag: "weapon", stat: { dmg: 6, haste: 4 }, el: "holy" },
+  tyrant: { tag: "garment", stat: { speed: 5, hp: 6 } },
+  tidewyrm: { tag: "armor", stat: { hp: 12 }, res: { water: 30 } },
+  galewyrm: { tag: "weapon", stat: { haste: 10 }, el: "wind" },
+  hollowking: { tag: "accessory", stat: { dmg: 6, leech: 3 }, res: { ghost: 30 } },
+};
+const cardSrc = (id) => ENEMIES[id] || BOSSES[id],
+  cardName = (id) => cardSrc(id).name.split(",")[0] + " Card",
+  cardMvp = (id) => !!BOSSES[id];
+const cardLines = (id) => {
+  const k = CARDS[id],
+    L = Object.entries(k.stat || {}).map(([s, v]) => `${STAT_NAME[s]} +${v}${PCT[s] ? "%" : ""}`);
+  if (k.el) L.push(`Attacks become ${ELEMENTS[k.el].name}`);
+  for (const e in k.res || {}) L.push(`${ELEMENTS[e].name} damage taken -${k.res[e]}%`);
+  for (const e in k.vs || {}) L.push(`Damage to ${ELEMENTS[e].name} +${k.vs[e]}%`);
+  return L;
+};
+/* Weapons have one or two sockets, everything else one. It follows from a number every item already carries, so old gear gets sockets too. */
+const sockets = (it) => (it.slot === "weapon" && it.nm % 2 ? 2 : 1);
+const cardFits = (id, it) => !!CARDS[id] && CARD_TAGS[CARDS[id].tag].slots.includes(it.slot);
+const freeSockets = (it) => sockets(it) - (it.cards || []).length;
+const fixCards = (it) => {
+  if (!it || it.cards === undefined) return it;
+  const L = (Array.isArray(it.cards) ? it.cards : []).filter((k) => cardFits(k, it)).slice(0, sockets(it)),
+    o = { ...it, cards: L };
+  if (!L.length) delete o.cards;
+  return o;
+};
+const CARD_RATE = (e) => (e.boss ? (e.bd.mvp ? 0.1 : 0.04) : e.elite ? 0.02 : 0.004);
+
 /* ============================ 3. STATS, ITEMS, CHARACTER =================== */
 
 const rarOf = (it) => RARITY[it.rar];
@@ -1464,6 +1603,7 @@ function itemStats(it) {
   const b = baseStats(it);
   for (const k in b) out[k] = (out[k] || 0) + b[k];
   for (const a of it.aff) out[a.k] = (out[a.k] || 0) + affVal(it, a);
+  for (const id of it.cards || []) for (const k in (CARDS[id] || {}).stat) out[k] = (out[k] || 0) + CARDS[id].stat[k];
   return out;
 }
 
@@ -1536,6 +1676,8 @@ function newCharacter(cls, name) {
     deaths: 0,
     played: 0,
     bossKills: {},
+    cards: {},
+    mvp: {},
     bornAt: Date.now(),
     tips: {},
   };
@@ -1555,7 +1697,17 @@ function repairCharacter(c) {
   out.gear = { ...d.gear, ...(c.gear || {}) };
   const okItem = (it) => it && SLOTS.includes(it.slot) && RARITY[it.rar] && Array.isArray(it.aff) && it.ilvl > 0;
   for (const s of SLOTS) if (out.gear[s] && !okItem(out.gear[s])) out.gear[s] = null;
-  out.bag = (Array.isArray(c.bag) ? c.bag : []).filter(okItem).slice(0, BAG_SIZE);
+  out.bag = (Array.isArray(c.bag) ? c.bag : []).filter(okItem).slice(0, BAG_SIZE).map(fixCards);
+  for (const s of SLOTS) out.gear[s] = fixCards(out.gear[s]);
+  const src = c.cards && typeof c.cards === "object" ? c.cards : {},
+    mv = c.mvp && typeof c.mvp === "object" ? c.mvp : {};
+  out.cards = {};
+  out.mvp = {};
+  for (const k in CARDS) {
+    const n = Math.floor(+src[k] || 0);
+    if (n > 0) out.cards[k] = Math.min(n, 9999);
+  }
+  for (const d of MVP_DUNGEONS) if (+mv[d.id] > 0) out.mvp[d.id] = Math.min(+mv[d.id], Date.now());
   out.bounties = Array.isArray(c.bounties) ? c.bounties : [];
   out.level = clamp(Math.floor(out.level) || 1, 1, MAX_LEVEL);
   out.xp = Math.max(0, +out.xp || 0);
@@ -1600,6 +1752,17 @@ function computeStats(c, b = {}) {
   s.dr = Math.min(0.72, s.armor / (s.armor + 80 + 18 * L));
   s.uniq = {};
   for (const k of SLOTS) if (c.gear[k] && c.gear[k].uniq) s.uniq[c.gear[k].uniq] = true;
+  s.el = null;
+  s.res = {};
+  s.vs = {};
+  for (const k of SLOTS)
+    for (const id of (c.gear[k] && c.gear[k].cards) || []) {
+      const q = CARDS[id];
+      if (!q) continue;
+      if (q.el && !s.el) s.el = q.el;
+      for (const e in q.res || {}) s.res[e] = (s.res[e] || 0) + q.res[e];
+      for (const e in q.vs || {}) s.vs[e] = (s.vs[e] || 0) + q.vs[e];
+    }
   if (s.uniq.colossus) s.taken *= 0.85;
   s.dps = s.power * (1 + (s.crit / 100) * (s.critDmg / 100 - 1)) * (1 + s.haste / 100);
   s.ehp = s.hp / ((1 - s.dr) * s.taken);
@@ -8254,6 +8417,24 @@ const WYRM = {
     gem: "#ff9a4a",
     spike: "rock",
   },
+  tidewyrm: {
+    c: ["#2f6a94", "#4a90b8", "#78bcd8", "#b0e0ec", "#eafaff"],
+    seam: "#c8f6ff",
+    horn: ["#5a94b8", "#f4ffff"],
+    eye: "#ffd27a",
+    plate: ["#ffffff", "#e2f0f2", "#a8c4cc"],
+    gem: "#4ac0d8",
+    spike: "crystal",
+  },
+  galewyrm: {
+    c: ["#5f8a4a", "#86b05c", "#b4d07a", "#dcebaa", "#fbffe4"],
+    seam: "#fff6a8",
+    horn: ["#a89a5a", "#fffce0"],
+    eye: "#5ab0e8",
+    plate: ["#ffffff", "#f2f0d8", "#c4bc94"],
+    gem: "#ffd84a",
+    spike: "rock",
+  },
   prismwyrm: {
     c: ["#6f64ac", "#8f86c8", "#b2aae0", "#d6d0f2", "#f8f4ff"],
     seam: "#ffc8e4",
@@ -8496,10 +8677,10 @@ const wyrmPart = (id, part) =>
   });
 
 /* ---- The Rift Tyrant: a hollow king in parade armour, with two floating gauntlets ---- */
-const tyrantPart = (part) =>
-  Art.get("ty" + part, () => {
+const tyrantPart = (part, skin = "") =>
+  Art.get("ty" + part + skin, () => {
     const Iv = ["#ffffff", "#f6edda", "#d6c4b4", "#a48ca4"],
-      Pu = ["#d4bce8", "#a486c6", "#6f5496"],
+      Pu = skin ? ["#c8ece4", "#78bcb0", "#447a78"] : ["#d4bce8", "#a486c6", "#6f5496"],
       Au = ["#fff0b8", "#e6b85c", "#a87a3a"],
       fin = { rim: SUN, rimA: 0.45, line: INK, lineW: 1, grain: 0.45, ao: 0.14 },
       q = seeded(77);
@@ -11493,7 +11674,13 @@ class Game {
       load: new Signal(null),
       levels: new Signal(0),
       cast: new Signal(null),
+      card: new Signal(null),
+      news: new Signal(null),
     };
+    this.cardQ = [];
+    this.cardOut = [];
+    this.newsQ = [];
+    this.cardSeen = new Set();
     this.saves = new SaveManager();
     this.saves.onToast = (t) => this.toast(t, "cloud");
     this.saves.onHydrate = (took) => this.hydrated(took);
@@ -13004,6 +13191,13 @@ class Game {
     if (U.executioner && e.hp < e.max * 0.35) m *= 1.4;
     if (e.chill > 0 && U.rimeheart) m *= 1.12;
     if (e.mark > 0) m *= 1.25;
+    const de = elOf(e),
+      em = elMul(s.el || (o.kind === "fire" ? "fire" : o.kind === "shadow" ? "shadow" : o.kind === "arcane" ? "ghost" : "neutral"), de);
+    m *= em * (1 + (s.vs[de] || 0) / 100);
+    if (em !== 1 && !o.quiet && this.time - (this.elT || -9) > 2.5) {
+      this.elT = this.time;
+      F.text(e.x, e.y, (e.h || 40) + 26, em > 1 ? "Weak point" : "Resisted", "info");
+    }
     let v = s.power * o.c * rnd(0.93, 1.07) * m * (1 - (e.armor || 0));
     if (crit) v *= cm;
     v = Math.max(1, Math.round(v));
@@ -13290,7 +13484,7 @@ class Game {
       return false;
     }
     if (this.buffs.vanish && !o.sure) return false;
-    let d = v * (1 - this.s.dr) * this.s.taken * rnd(0.92, 1.08);
+    let d = v * (1 - this.s.dr) * this.s.taken * rnd(0.92, 1.08) * (src ? 1 - Math.min(60, this.s.res[elOf(src)] || 0) / 100 : 1);
     if (src && src.crip > 0) d *= 1 - this.tal("cripple") * 0.04;
     if (this.rift && this.rift.aff.includes("raging") && src && src.hp < src.max * 0.3) d *= 1.5;
     d = Math.max(1, Math.round(d));
@@ -14301,7 +14495,7 @@ Object.assign(Game.prototype, {
     this.sfx("roar", e);
     this.fx.shake(0.7);
     this.fx.ring(e.x, e.y, 30, 420, 0.8, e.bd.col, 26);
-    this.banner(e.name, e.zone === "rift" ? "Rift Tyrant" : "World Boss", "boss");
+    this.banner(e.name, (e.bd.mvp ? "MVP" : "Rift Tyrant") + `, ${ELEMENTS[elOf(e)].name} property`, "boss");
     if (!this.rift && !this.net.mp && !e.puppet) this.callHelp(e);
   },
   resetBoss(e) {
@@ -14460,7 +14654,7 @@ Object.assign(Game.prototype, {
       q = e.phase === 2 ? 0.86 : 1,
       A = (o) => this.tele(e, { ...o, dur: o.dur * q }),
       rng = () => ({ x: foe.x + rnd(-250, 250), y: foe.y + rnd(-250, 250) }),
-      poolK = e.type === "thornwyrm" ? "poison" : e.type === "prismwyrm" ? "crystal" : "lava";
+      poolK = e.bd.pool ? e.bd.pool : e.type === "thornwyrm" ? "poison" : e.type === "prismwyrm" ? "crystal" : "lava";
     switch (m) {
       case "charge":
         e.dir = fa;
@@ -14517,6 +14711,37 @@ Object.assign(Game.prototype, {
             this.fx.flash(e.x, e.y, 40, 110, e.bd.col, 0.25);
           });
         e.end = 0.6 + w * 0.42;
+        break;
+      }
+      /* A board of circles: every other tile goes off, then the rest. */
+      case "grid": {
+        const X = foe.x,
+          Y = foe.y;
+        for (let w = 0; w < 2; w++)
+          this.after(w * 0.95 * q, () => {
+            if (!this.alive(e)) return;
+            for (let i = -2; i <= 2; i++)
+              for (let j = -2; j <= 2; j++)
+                if ((i + j + 4) % 2 === w)
+                  A({ shape: "circle", x: X + i * 128, y: Y + j * 128, r: 66, dur: 1.15, dmg: e.dmg * 0.95, boom: e.bd.col });
+          });
+        e.end = 1.15 * q + 0.95 * q + 0.35;
+        break;
+      }
+      /* Blasts that wind outward from the boss. */
+      case "spiral": {
+        const n = e.phase === 2 ? 20 : 14,
+          X = e.x,
+          Y = e.y,
+          d = chance(0.5) ? 1 : -1;
+        for (let i = 0; i < n; i++)
+          this.after(i * 0.09, () => {
+            if (!this.alive(e)) return;
+            const b = fa + d * i * 0.72,
+              l = 70 + i * 21;
+            A({ shape: "circle", x: X + Math.cos(b) * l, y: Y + Math.sin(b) * l, r: 72, dur: 1.0, dmg: e.dmg * 0.95, boom: e.bd.col });
+          });
+        e.end = n * 0.09 + 1.0 * q;
         break;
       }
       case "donut":
@@ -14695,7 +14920,7 @@ Object.assign(Game.prototype, {
     c.bossKills[e.type] = (c.bossKills[e.type] || 0) + 1;
     this.sig.boss.set(null);
     this.quest("boss", e.type, e.zone);
-    this.banner(e.name.split(",")[0] + " has fallen", "Loot has dropped", "level");
+    this.banner(e.name.split(",")[0] + " has fallen", e.bd.mvp ? "MVP! Rolling for loot" : "Loot has dropped", "level");
     if (!this.rift) {
       this.bossCd[e.zone] = this.time + 300;
       this.after(1.4, () => this.react("bossdown", 5));
@@ -15136,6 +15361,7 @@ Object.assign(Game.prototype, {
       );
     if (chance(0.09) || big > 1) this.toss({ kind: "mat", mat: pick(["ore", "herb", "essence"]), amt: big > 5 ? irnd(3, 7) : 1 }, e.x, e.y);
     if (chance(0.05)) this.toss({ kind: "pot", pot: chance(0.7) ? "hp" : "en", amt: 1 }, e.x, e.y);
+    this.cardRoll(e);
   },
   stepItems(dt) {
     const p = this.p,
@@ -15235,6 +15461,7 @@ Object.assign(Game.prototype, {
       this.changed();
     }
     if (w.kind !== "reach") return;
+    this.mvpTick();
     const mp = this.net.mp;
     this.net.manage();
     const cx = Math.floor(p.x / CHUNK),
@@ -15813,6 +16040,7 @@ Object.assign(Game.prototype, {
       r
         ? {
             tier: r.tier,
+            mvp: r.mvp || null,
             name: r.name,
             aff: r.aff,
             pct: Math.min(100, Math.round((r.kills / r.need) * 100)),
@@ -15891,7 +16119,7 @@ Object.assign(Game.prototype, {
     }
     if (r.kills >= r.need && this.world.gate) {
       this.world.gate = 0;
-      this.banner("The gate falls", "The Tyrant is waiting", "boss");
+      this.banner("The gate falls", r.mvp ? "The MVP is waiting" : "The Tyrant is waiting", "boss");
       this.snd.play("portal");
       this.fx.shake(0.5);
       const g = this.world.gatePos;
@@ -15900,6 +16128,10 @@ Object.assign(Game.prototype, {
     this.riftSig();
   },
   finishRift(e) {
+    if (this.rift.mvp) {
+      this.finishMvp();
+      return;
+    }
     const r = this.rift,
       c = this.c;
     r.done = true;
@@ -16364,6 +16596,13 @@ class Input {
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (dn && g.sig.card.v) {
+      if (c === "Escape") {
+        e.preventDefault();
+        if (!e.repeat) g.closeCard();
+      }
+      return;
+    }
     if (dn && c === "Escape") {
       e.preventDefault();
       g.modal(g.sig.modal.v ? null : "settings");
@@ -18265,7 +18504,8 @@ Object.assign(Game.prototype, {
       const z = BOSSES[p.boss].zone;
       this.say("system", "", `${cleanText(p.who, 90)} brought down ${BOSSES[p.boss].name}.`);
       if (z && ZONES[z]) this.bossCd[z] = Math.max(this.bossCd[z] || 0, this.time + num(p.cd, 0, 900, 120));
-    } else if (p.k === "engage" && BOSSES[p.boss])
+    } else if (p.k === "card") this.cardNews({ id: m.id, card: p.card, n: p.n });
+    else if (p.k === "engage" && BOSSES[p.boss])
       this.say("system", "", `${m.name} has engaged ${BOSSES[p.boss].name} in ${ZONES[BOSSES[p.boss].zone].name}!`);
   },
   /* The simulated players make room as soon as a real one arrives. */
@@ -18533,6 +18773,197 @@ Object.assign(Game.prototype, {
     });
   },
 });
+
+/* ---- MVP dungeons, card drops, and card news for everyone in the shard ---- */
+Object.assign(Game.prototype, {
+  /* A dungeon is a short solo rift with its own MVP at the end. */
+  enterMvp(id) {
+    const d = MVP_DUNGEONS.find((x) => x.id === id),
+      c = this.c,
+      p = this.p,
+      no = (t) => {
+        this.toast(t, "warn");
+        this.snd.play("deny");
+        return false;
+      };
+    if (!d || !p || this.rift) return false;
+    if (p.state === "dead") return no("You can't enter right now");
+    if (this.combat > 0) return no("You can't enter while in combat");
+    if (c.level < d.lv) return no(`You need Base Lv ${d.lv}`);
+    const left = mvpLeft(c, d);
+    if (left > 0) return no(`${BOSSES[id].name.split(",")[0]} returns in ${mmss(left)}`);
+    const sel = c.rift.sel;
+    this.enterRift(1);
+    c.rift.sel = sel;
+    const r = this.rift,
+      old = r.boss,
+      i = this.enemies.indexOf(old);
+    if (i >= 0) this.enemies.splice(i, 1);
+    r.mvp = id;
+    r.name = d.name;
+    r.need = Math.max(8, Math.round(r.need * 0.6));
+    r.boss = this.makeBoss(id, old.home.x, old.home.y, c.level + 1, { hpK: r.hpK, dmgK: r.dmgK });
+    this.riftSig();
+    this.after(0.7, () => this.banner(d.name, `MVP dungeon: ${BOSSES[id].name}`, "boss"));
+    return true;
+  },
+  finishMvp() {
+    const r = this.rift,
+      c = this.c,
+      w = this.world.rooms[this.world.rooms.length - 1];
+    r.done = true;
+    r.timed = true;
+    c.mvp = { ...c.mvp, [r.mvp]: Date.now() };
+    this.chests.push({ x: w.x, y: w.y + 96, open: false, i: 0, t: -0.8, tier: 3 });
+    r.ex = w.x;
+    r.ey = w.y - 60;
+    this.riftSig();
+    this.after(2.2, () => this.banner("MVP!", `${c.name} defeated ${BOSSES[r.mvp].name.split(",")[0]} in ${mmss(r.time)}`, "level"));
+    this.say("system", "", `MVP: ${c.name} defeated ${BOSSES[r.mvp].name}.`);
+    this.persist(true);
+  },
+  /* Tells the player when a world MVP they were waiting for is back. */
+  mvpTick() {
+    const B = this.mvpWait || (this.mvpWait = {});
+    for (const z of ZONE_KEYS) {
+      const wait = this.bossCd[z] > this.time;
+      if (B[z] && !wait) {
+        const n = BOSSES[ZONE_BOSS[z]].name;
+        this.toast(`MVP ${n.split(",")[0]} has returned`, "quest");
+        this.say("system", "", `MVP ${n} has returned to ${ZONES[z].name}.`);
+      }
+      B[z] = wait;
+    }
+  },
+  /* One roll per kill you earned. MVP rolls are shown, so a near miss is not a mystery. */
+  cardRoll(e, roll = R()) {
+    const id = e.type,
+      rate = CARD_RATE(e);
+    if (!CARDS[id] || e.add) return false;
+    const hit = roll < rate;
+    if (e.boss) {
+      const n = Math.max(1, Math.ceil((1 - roll) * 100)),
+        need = 101 - Math.round(rate * 100);
+      this.say("system", "", `${e.bd.mvp ? "MVP" : "Boss"} loot roll: ${n}. ${hit ? "A card!" : `A card needs ${need} or more.`}`);
+      this.after(1.6, () => this.toast(`Loot roll ${n}${hit ? ": card!" : ` (card at ${need}+)`}`, hit ? "quest" : "info"));
+    }
+    if (hit) this.gainCard(id, e.boss ? 2600 : 500);
+    return hit;
+  },
+  /* The card is saved at once; only the show waits, so leaving early never loses it. */
+  gainCard(id, wait = 0) {
+    if (!CARDS[id] || !this.c) return;
+    const c = this.c,
+      n = Date.now().toString(36) + Math.floor(R() * 1e6).toString(36);
+    c.cards = { ...c.cards, [id]: ((c.cards && c.cards[id]) || 0) + 1 };
+    this.changed();
+    this.persist(true);
+    if (wait) setTimeout(() => this.revealCard(id, n, c), wait);
+    else this.revealCard(id, n, c);
+  },
+  revealCard(id, n, c) {
+    this.say("loot", c.name, `found [${cardName(id)}]`, { rar: cardMvp(id) ? 4 : 3, me: true });
+    this.showNews({ who: c.name, card: id, n });
+    this.cardQ.push({ id, n });
+    if (!this.sig.card.v) this.nextCard();
+    if (this.net.on && !this.gm.on) {
+      this.cardOut.push({ card: id, n, at: Date.now() });
+      this.sendCards();
+    }
+  },
+  nextCard() {
+    const q = this.cardQ.shift() || null;
+    if (q) {
+      this.input.release();
+      this.snd.play("lootLegend");
+      if (this.p) this.p.inv = Math.max(this.p.inv, 4);
+    }
+    this.sig.card.set(q);
+  },
+  closeCard() {
+    if (this.sig.card.v) {
+      this.snd.play("click");
+      this.nextCard();
+    }
+  },
+  /* At most one send every 2 sec. Waits up to a minute for a dropped connection, then gives up quietly. */
+  sendCards() {
+    clearTimeout(this.cardTimer);
+    const N = this.net;
+    this.cardOut = this.cardOut.filter((q) => Date.now() - q.at < 60000).slice(-6);
+    if (!this.cardOut.length) return;
+    if (!N.on) {
+      this.cardOut.length = 0;
+      return;
+    }
+    const wait = 2000 - (Date.now() - (this.cardSent || 0));
+    if (wait <= 0) {
+      const q = this.cardOut[0],
+        live = !!(N.ch && N.ch.live),
+        rel = !!(N.relay && N.relay.live);
+      let ok = live && N.ch.send("card_drop", { v: 1, id: N.id, card: q.card, n: q.n });
+      if (rel && (!ok || [...N.peers.values()].some((m) => m.rl && !m.sb)))
+        ok = N.relay.send({ S: { id: N.id, u: q.n, k: "card", card: q.card, n: q.n } }) || ok;
+      if (ok) {
+        this.cardOut.shift();
+        this.cardSent = Date.now();
+      }
+    }
+    if (this.cardOut.length) this.cardTimer = setTimeout(() => this.sendCards(), Math.max(500, wait > 0 ? wait : 2000));
+  },
+  /* From another player. Must be someone in the shard, a real card, not seen before, and at most three a minute each. */
+  cardNews(p) {
+    const m = p && this.net.peers.get(p.id),
+      n = cleanText(p && p.n, 24);
+    if (!m || !m.name || !n || !Object.prototype.hasOwnProperty.call(CARDS, p.card)) return;
+    const key = m.id + ":" + n,
+      now = Date.now();
+    if (this.cardSeen.has(key)) return;
+    this.cardSeen.add(key);
+    if (this.cardSeen.size > 200) this.cardSeen.delete(this.cardSeen.values().next().value);
+    m.cardAt = (m.cardAt || []).filter((t) => now - t < 60000);
+    if (m.cardAt.length >= 3) return;
+    m.cardAt.push(now);
+    this.say("loot", m.name, `found [${cardName(p.card)}]`, { rar: cardMvp(p.card) ? 4 : 3 });
+    this.toast(`${m.name} found a ${cardName(p.card)}`, "quest");
+    this.showNews({ who: m.name, card: p.card, n });
+  },
+  showNews(q) {
+    if (this.newsQ.length < 5) this.newsQ.push(q);
+    if (!this.newsOn) this.nextNews();
+  },
+  nextNews() {
+    const q = this.newsQ.shift() || null;
+    this.newsOn = !!q;
+    this.sig.news.set(q);
+    if (q) setTimeout(() => this.nextNews(), 6000);
+  },
+  /* Puts a card into a socket for good. */
+  socketCard(id, itemId) {
+    const it = this.findItem(itemId),
+      c = this.c;
+    if (!it || !(c.cards && c.cards[id] > 0) || !cardFits(id, it) || freeSockets(it) < 1) {
+      this.snd.play("deny");
+      return false;
+    }
+    const left = { ...c.cards, [id]: c.cards[id] - 1 };
+    if (!left[id]) delete left[id];
+    c.cards = left;
+    this.replaceItem({ ...it, cards: [...(it.cards || []), id] });
+    this.toast(`${cardName(id)} set into ${it.name}`, "quest");
+    this.act("forge", true);
+    return true;
+  },
+});
+/* Card news has its own event on the game's existing Realtime channel. Everything else goes on as before. */
+const netMessage = Net.prototype.message;
+Net.prototype.message = function (e, p) {
+  if (e === "card_drop") {
+    this.g.cardNews(p);
+    return;
+  }
+  return netMessage.call(this, e, p);
+};
 
 /* ============================ 11. RENDERER =================================
    Order per frame: parallax void, ground, ground effects, cast shadows, y-sorted
@@ -18825,7 +19256,7 @@ class View {
       this.loading();
       return;
     }
-    const pause = g.sig.modal.v && g.set.pauseMenus && !g.rift && !g.net.peers.size;
+    const pause = ((g.sig.modal.v && g.set.pauseMenus && !g.rift) || g.sig.card.v) && !g.net.peers.size;
     if (g.net.mp) g.slow = 0;
     if (!pause) {
       if (g.hitStop > 0) g.hitStop -= dt;
@@ -19782,13 +20213,13 @@ class View {
           c.globalCompositeOperation = "source-over";
         }
       };
-    put(tyrantPart("halo"), 0, 148 + y, 1.16, t * 0.22);
+    put(tyrantPart("halo", e.bd.skin), 0, 148 + y, 1.16, t * 0.22);
     const back = e.hands.filter((h) => h.y < e.ry - 4),
       front = e.hands.filter((h) => h.y >= e.ry - 4),
-      hand = (h) => put(tyrantPart("hand"), 0, h.z, 1, Math.sin(t * 2 + h.s) * 0.12, -h.s, h.x, h.y);
+      hand = (h) => put(tyrantPart("hand", e.bd.skin), 0, h.z, 1, Math.sin(t * 2 + h.s) * 0.12, -h.s, h.x, h.y);
     back.forEach(hand);
-    put(tyrantPart("body"), 0, y + 8, 1, Math.sin(t) * 0.02);
-    put(tyrantPart("head"), 0, 156 + y * 1.3, 1, Math.sin(t * 1.3) * 0.05);
+    put(tyrantPart("body", e.bd.skin), 0, y + 8, 1, Math.sin(t) * 0.02);
+    put(tyrantPart("head", e.bd.skin), 0, 156 + y * 1.3, 1, Math.sin(t * 1.3) * 0.05);
     front.forEach(hand);
     c.globalAlpha = 1;
     base();
@@ -22315,6 +22746,21 @@ const CSS = `
 .g-mats{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px;padding:8px 11px;border-radius:6px;background:rgba(255,250,234,.72);border:1px solid rgba(150,104,50,.32)}
 .g-odds{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;margin-top:8px}.g-odds div{display:grid;justify-items:center;padding:4px 3px 5px;border-radius:6px;border:1px solid rgba(150,104,50,.4);background:#fffaf0;line-height:1.15;text-align:center}.g-odds b{font-size:18px}.g-odds small{font-size:12.5px;color:var(--mut)}.g-odds .ok{background:#e6edc4}.g-odds .down{background:#fbe3bd}.g-odds .brk{background:#f6cfc4}
 .g-win .g-res{font-size:16px;animation:gwin .22s both}.g-win .g-res.ok{background:#e6edc4}.g-win .g-res.no{background:#f6cfc4;color:#7a2620}
+/* cards and MVPs */
+.g-el{display:inline-block;padding:0 8px 1px;border-radius:9px;color:#fff!important;font:700 12px/1.45 "Alegreya Sans",sans-serif;text-shadow:0 1px 2px rgba(50,30,20,.75);vertical-align:2px;white-space:nowrap}
+.g-item .k{margin-top:5px;font-size:14.5px;color:#6b3f86}
+.g-cf{width:min(270px,100%);margin:0 auto;padding:11px 12px 12px;border-radius:12px;border:3px solid #b98334;background:linear-gradient(#fffaea,#f3e0b4);color:#3f2a1c;text-align:center;box-shadow:inset 0 0 0 2px #fff6d8,0 8px 26px rgba(74,44,28,.4)}
+.g-cf.mvp{border-color:#8a5ab0;background:linear-gradient(#fffaf4,#ecd8f2)}.g-cf h3{font-size:21px;color:#6b3a20;margin-bottom:7px}.g-cf canvas{display:block;width:100%;aspect-ratio:320/230;border-radius:7px;border:2px solid #c8994e}.g-cf .t{display:flex;justify-content:center;gap:7px;margin:8px 0 5px}.g-cf .t b{padding:0 9px 1px;border-radius:9px;background:#6b4a32;color:#fff3d8;font-size:12.5px}.g-cf .t .m{background:#8a5ab0}.g-cf ul{list-style:none;margin:0;padding:0;font-weight:700;font-size:15.5px;line-height:1.35}
+.g-cr{width:100%;text-align:left}.g-cr.on{background:#fbe0a2!important;border-color:#b98334!important}
+.g-reveal{position:fixed;inset:0;z-index:70;display:grid;place-items:center;overflow:hidden;padding:calc(66px + var(--st)) calc(16px + var(--sr)) calc(16px + var(--sb)) calc(16px + var(--sl));background:radial-gradient(rgba(120,84,48,.72),rgba(44,28,34,.92));animation:gfade .25s both;cursor:pointer}
+.g-reveal .in{position:relative;max-height:100%;overflow-y:auto;text-align:center;color:#fff4dc}.g-reveal .k{font:700 clamp(26px,5vw,38px)/1.1 "Almendra",Georgia,serif;margin-bottom:13px;text-shadow:0 2px 8px #3a2417}.g-reveal .h{margin-top:13px;font-size:15.5px;max-width:300px}
+.g-reveal .g-cf{animation:gcard .75s cubic-bezier(.2,1.2,.35,1) both}.g-reveal .rays{position:absolute;left:50%;top:50%;width:170vmax;height:170vmax;margin:-85vmax 0 0 -85vmax;background:repeating-conic-gradient(rgba(255,226,150,.2) 0 9deg,transparent 9deg 22.5deg);-webkit-mask-image:radial-gradient(#000,transparent 60%);mask-image:radial-gradient(#000,transparent 60%);animation:gspin 40s linear infinite;pointer-events:none}
+.gl .g-rx{position:absolute;z-index:2;top:calc(12px + var(--st));right:calc(12px + var(--sr));width:48px;height:48px;border-radius:50%;border:2px solid #ffe2a0;background:#6b4a32;color:#fff6de;font:700 30px/1 "Alegreya Sans",sans-serif}
+@keyframes gfade{from{opacity:0}}@keyframes gspin{to{transform:rotate(1turn)}}@keyframes gcard{0%{opacity:0;transform:perspective(900px) rotateY(180deg) scale(.4)}60%{opacity:1}100%{transform:none}}
+.g-news{position:fixed;z-index:45;left:50%;top:calc(96px + var(--st));transform:translateX(-50%);max-width:min(560px,92vw);padding:6px 20px 7px;border-radius:18px;border:2px solid #d9a047;background:linear-gradient(90deg,#fff3cf,#fffdf2,#fff3cf);color:#5a3420;font-size:16px;text-align:center;box-shadow:0 5px 18px rgba(74,44,28,.4);pointer-events:none;animation:gnews 6s both}.g-news.mvp{border-color:#8a5ab0;background:linear-gradient(90deg,#f0def6,#fffaff,#f0def6)}
+@keyframes gnews{0%{opacity:0;transform:translate(-20%,0)}8%{opacity:1;transform:translate(-50%,0)}92%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-80%,0)}}
+@media(max-width:760px){.g-news{top:calc(318px + var(--st));font-size:15px;padding:5px 14px 6px}}
+@media(max-height:520px){.g-news{top:calc(62px + var(--st))}.g-reveal{padding-top:calc(12px + var(--st))}.g-reveal .in{display:grid;grid-template-columns:auto auto;gap:0 22px;align-items:center}.g-reveal .g-cf{grid-row:1/3;width:230px;padding:8px}.g-reveal .g-cf canvas{height:120px;object-fit:cover}.g-reveal .k{align-self:end}.g-reveal .h{align-self:start}}
 `;
 
 /* ---- small shared pieces ---- */
@@ -22847,7 +23293,7 @@ function Tracker({ g }) {
   useHud(g, () => {
     if (t.current && g.rift) {
       const r = g.rift;
-      t.current.textContent = mmss(r.done ? r.time : Math.max(0, r.limit - r.time));
+      t.current.textContent = mmss(r.done || r.mvp ? r.time : Math.max(0, r.limit - r.time));
       t.current.style.color = !r.done && r.time > r.limit ? "#ff8a7a" : "#fff";
     }
   });
@@ -22857,11 +23303,22 @@ function Tracker({ g }) {
     return (
       <div className="g-pan g-rift">
         <h3>
-          {rift.name} +{rift.tier}
+          {rift.name}
+          {rift.mvp ? "" : ` +${rift.tier}`}
         </h3>
         <div className="t" ref={t} />
         <p className="g-mut">
-          {rift.done ? (rift.timed ? "Cleared in time" : "Cleared") : rift.open ? "Defeat the Tyrant" : `Enemy forces ${rift.pct}%`}
+          {rift.done
+            ? rift.mvp
+              ? "MVP defeated"
+              : rift.timed
+                ? "Cleared in time"
+                : "Cleared"
+            : rift.open
+              ? rift.mvp
+                ? "Defeat the MVP"
+                : "Defeat the Tyrant"
+              : `Enemy forces ${rift.pct}%`}
         </p>
         {!rift.done && (
           <div className="g-prog">
@@ -22988,32 +23445,44 @@ function TopFrame({ g }) {
     }
   });
   if (!t && !b) return null;
-  const bar = (
-    <div className="g-bar">
-      <i
-        ref={(e) => {
-          r.current.bar = e;
-        }}
-      />
-      <b
-        ref={(e) => {
-          r.current.txt = e;
-        }}
-      />
-    </div>
-  );
+  const foe = g.enemies.find((x) => x.id === (b || t).id),
+    el = foe && elOf(foe),
+    bar = (
+      <div className="g-bar">
+        <i
+          ref={(e) => {
+            r.current.bar = e;
+          }}
+        />
+        <b
+          ref={(e) => {
+            r.current.txt = e;
+          }}
+        />
+      </div>
+    );
   return (
     <div className="g-top">
       {b ? (
         <div className="g-boss">
-          <h3>{b.name}</h3>
+          <h3>
+            {b.name}
+            {el && (
+              <>
+                {" "}
+                <ElTag el={el} />
+              </>
+            )}
+          </h3>
           {bar}
         </div>
       ) : (
         <div className="g-tgt">
           <div className="g-name">
             <b style={{ color: t.elite ? "#ffc08a" : "#ffd9cf" }}>{t.name}</b>
-            <span>{t.level}</span>
+            <span>
+              {el && <ElTag el={el} />} {t.level}
+            </span>
           </div>
           {bar}
         </div>
@@ -23435,6 +23904,292 @@ function Hud({ g, setTip }) {
   );
 }
 
+/* ---- cards and MVPs ---- */
+const ElTag = ({ el }) => (
+  <span className="g-el" style={{ background: ELEMENTS[el].color }}>
+    {ELEMENTS[el].name}
+  </span>
+);
+function CardArt({ id }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const cv = ref.current,
+      W = 320,
+      H = 230,
+      g = cv.getContext("2d"),
+      el = ELEMENTS[CARDS[id].el || elOf({ def: cardSrc(id) })].color;
+    cv.width = W;
+    cv.height = H;
+    const l = g.createRadialGradient(W / 2, H * 0.45, 10, W / 2, H / 2, W * 0.62);
+    l.addColorStop(0, "#fffbe8");
+    l.addColorStop(0.5, mixHex(el, "#ffeec8", 0.6));
+    l.addColorStop(1, mixHex(el, "#5a4030", 0.3));
+    g.fillStyle = l;
+    g.fillRect(0, 0, W, H);
+    g.save();
+    g.translate(W / 2, H * 0.48);
+    g.fillStyle = "rgba(255,252,232,.35)";
+    for (let i = 0; i < 14; i++) {
+      g.rotate(TAU / 14);
+      poly(g, [0, 0, -13, -260, 13, -260]);
+      g.fill();
+    }
+    g.restore();
+    g.globalAlpha = 0.5;
+    g.drawImage(Art.rune(mixHex(el, "#dba544", 0.5), 2), W / 2 - 105, H * 0.48 - 105, 210, 210);
+    g.globalAlpha = 1;
+    const put = (s, x, y, k) => g.drawImage(s.c, x - s.ax * k, y - s.ay * k, s.w * k, s.h * k),
+      B = BOSSES[id];
+    if (B && B.rig === "wyrm") {
+      put(wyrmPart(id, "seg2"), W / 2 - 78, H / 2 + 8, 1.15);
+      put(wyrmPart(id, "seg"), W / 2 - 42, H / 2 + 4, 1.25);
+      put(wyrmPart(id, "headO"), W / 2 + 18, H / 2, 1.4);
+    } else if (B) {
+      const k = 0.98;
+      put(tyrantPart("halo", B.skin), W / 2, H * 0.4, k);
+      put(tyrantPart("body", B.skin), W / 2, H - 8, k);
+      put(tyrantPart("head", B.skin), W / 2, H - 8 - 148 * k, k);
+    } else {
+      const s = enemyFrame(id, 0),
+        k = Math.min(1.9, (H - 26) / s.ay, (200 / s.w) * 1.2);
+      g.globalAlpha = 0.6;
+      g.drawImage(Art.shadow(), W / 2 - 60, H - 40, 120, 34);
+      g.globalAlpha = 1;
+      put(s, W / 2, H - 22, k);
+    }
+  }, [id]);
+  return <canvas ref={ref} aria-hidden="true" />;
+}
+const CardFace = ({ id }) => {
+  const k = CARDS[id],
+    src = cardSrc(id);
+  return (
+    <div className={"g-cf" + (cardMvp(id) ? " mvp" : "")}>
+      <h3>{cardName(id)}</h3>
+      <CardArt id={id} />
+      <div className="t">
+        <b>{CARD_TAGS[k.tag].name}</b>
+        {k.el && <ElTag el={k.el} />}
+        {cardMvp(id) && <b className="m">{src.mvp ? "MVP" : "Boss"}</b>}
+      </div>
+      <ul>
+        {cardLines(id).map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+/* Full-screen reveal for whoever found the card. The backdrop, the button and Esc all close it. */
+function CardReveal({ g }) {
+  const q = useSignal(g.sig.card),
+    x = useRef(null);
+  useEffect(() => {
+    if (q && x.current) x.current.focus({ preventScroll: true });
+  }, [q]);
+  if (!q) return null;
+  return (
+    <div
+      className="g-reveal"
+      key={q.n}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`You found ${cardName(q.id)}`}
+      onClick={() => g.closeCard()}
+    >
+      <i className="rays" />
+      <button
+        className="g-rx"
+        ref={x}
+        aria-label="Close"
+        onClick={(e) => {
+          e.stopPropagation();
+          g.closeCard();
+        }}
+      >
+        ×
+      </button>
+      <div className="in">
+        <p className="k">You found a card!</p>
+        <CardFace id={q.id} />
+        <p className="h">
+          Fits {CARD_TAGS[CARDS[q.id].tag].slots.map((s) => SLOT_NAME[s].toLowerCase()).join(" or ")}. Set it from your bag, under Cards.
+        </p>
+      </div>
+    </div>
+  );
+}
+function CardNews({ g }) {
+  const q = useSignal(g.sig.news),
+    scr = useSignal(g.sig.screen);
+  if (!q || scr !== "game") return null;
+  return (
+    <div className={"g-news" + (cardMvp(q.card) ? " mvp" : "")} key={q.n} role="status">
+      <b>{q.who}</b> found a <b>{cardName(q.card)}</b>!
+    </div>
+  );
+}
+function CardsModal({ g }) {
+  useSignal(g.sig.ver);
+  const c = g.c,
+    own = Object.keys(CARDS).filter((k) => c.cards && c.cards[k] > 0),
+    [sel, setSel] = useState(own[0] || null),
+    [ask, setAsk] = useState(null),
+    id = own.includes(sel) ? sel : own[0],
+    gear = id ? [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag].filter((it) => cardFits(id, it)) : [];
+  return (
+    <Win
+      g={g}
+      title="Cards"
+      w={820}
+      extra={
+        <b className="g-mut">
+          {own.length} of {Object.keys(CARDS).length} kinds
+        </b>
+      }
+    >
+      {!own.length ? (
+        <p className="g-note">No cards yet. Any monster can drop its card, elites more often, and MVPs one time in ten.</p>
+      ) : (
+        <div className="g-cols">
+          <div>
+            <div className="g-list">
+              {own.map((k) => (
+                <button
+                  key={k}
+                  className={"g-li g-cr" + (k === id ? " on" : "")}
+                  aria-pressed={k === id}
+                  onClick={() => {
+                    setSel(k);
+                    setAsk(null);
+                  }}
+                >
+                  <div>
+                    <h4>
+                      {cardName(k)} <span className="g-mut">x{c.cards[k]}</span>
+                    </h4>
+                    <p className="g-mut">
+                      {CARD_TAGS[CARDS[k].tag].name}. {cardLines(k).join(", ")}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <CardFace id={id} />
+            <h3 className="g-h" style={{ marginTop: 14 }}>
+              Set it into
+            </h3>
+            <p className="g-mut" style={{ marginBottom: 7 }}>
+              A card can't be taken out again.
+            </p>
+            <div className="g-list">
+              {gear.length ? (
+                gear.map((it) => {
+                  const f = freeSockets(it);
+                  return (
+                    <div className="g-li" key={it.id}>
+                      <ItemBtn it={it} />
+                      <div>
+                        <h4 style={{ color: inkOf(rarOf(it).color) }}>
+                          {it.name} [{sockets(it)}]
+                        </h4>
+                        <p className="g-mut">
+                          {f ? `${f} empty socket${f > 1 ? "s" : ""}` : "No empty socket"}
+                          {c.gear[it.slot] === it ? ", equipped" : ""}
+                        </p>
+                      </div>
+                      <button
+                        className={"g-btn sm" + (ask === it.id ? " pri" : "")}
+                        disabled={!f}
+                        onClick={() => {
+                          if (ask === it.id) {
+                            g.socketCard(id, it.id);
+                            setAsk(null);
+                          } else setAsk(it.id);
+                        }}
+                      >
+                        {ask === it.id ? "Confirm" : "Set"}
+                      </button>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="g-note">You have no gear this card fits.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </Win>
+  );
+}
+function MvpModal({ g }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const i = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(i);
+  }, []);
+  const c = g.c,
+    info = (id) => {
+      const el = BOSSES[id].el,
+        w = weakTo(el);
+      return (
+        <p className="g-mut">
+          <ElTag el={el} /> {w ? `Weak to ${ELEMENTS[w].name}. ` : ""}Card: {cardLines(id).join(", ")}
+        </p>
+      );
+    };
+  return (
+    <Win g={g} title="MVP board" w={760}>
+      <h3 className="g-h">MVP dungeons</h3>
+      <p className="g-mut" style={{ marginBottom: 8 }}>
+        Solo. Clear the way, then defeat the MVP. It returns on its own timer after you beat it.
+      </p>
+      <div className="g-list">
+        {MVP_DUNGEONS.map((d) => {
+          const left = mvpLeft(c, d),
+            low = c.level < d.lv;
+          return (
+            <div className="g-li" key={d.id}>
+              <div>
+                <h4>{d.name}</h4>
+                <p>{BOSSES[d.id].name}</p>
+                {info(d.id)}
+              </div>
+              <button className="g-btn pri" disabled={low || left > 0 || !!g.rift} onClick={() => g.enterMvp(d.id)}>
+                {low ? `Base Lv ${d.lv}` : left > 0 ? mmss(left) : "Enter"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <h3 className="g-h" style={{ marginTop: 16 }}>
+        World MVPs
+      </h3>
+      <div className="g-list">
+        {ZONE_KEYS.map((z) => {
+          const id = ZONE_BOSS[z],
+            left = Math.max(0, Math.ceil((g.bossCd[z] || 0) - g.time));
+          return (
+            <div className="g-li" key={z}>
+              <div>
+                <h4>{BOSSES[id].name}</h4>
+                <p>
+                  {ZONES[z].name}, back {MVP_WORLD_CD / 60} minutes after it falls
+                </p>
+                {info(id)}
+              </div>
+              <b className={left ? "g-dn" : "g-up"}>{left ? mmss(left) : "Up now"}</b>
+            </div>
+          );
+        })}
+      </div>
+    </Win>
+  );
+}
+
 /* ============================ 12b. GM TOOLS (testing only) ================================
    Hidden unless DEFAULT_GM_KEY is set and the page is opened with #gm at the end of its address.
    GM mode works on a throwaway copy of the hero: nothing is saved while it runs, and the real hero
@@ -23736,8 +24491,8 @@ function ItemCard({ it, c, compare = true }) {
   return (
     <div className="g-item">
       <h3 style={{ color: inkOf(q.color) }}>
-        {it.name}
-        {it.up > 0 ? ` +${it.up}` : ""}
+        {it.up > 0 ? `+${it.up} ` : ""}
+        {it.name} [{sockets(it)}]
       </h3>
       <div className="s">
         {it.sub ? it.sub + ", " : ""}
@@ -23759,6 +24514,12 @@ function ItemCard({ it, c, compare = true }) {
         ))}
       </ul>
       {it.uniq && <p className="q">{UNIQUES[it.uniq].text}</p>}
+      {(it.cards || []).map((k, i) => (
+        <p key={i} className="k">
+          <b>{cardName(k)}.</b> {cardLines(k).join(", ")}
+        </p>
+      ))}
+      {it.cards && freeSockets(it) > 0 && <p className="k">{freeSockets(it)} empty socket</p>}
       {cmp && (
         <div className="g-cmp">
           <div className="g-mut">{cmp.cur ? `Compared with ${cmp.cur.name}` : `Nothing equipped in this slot`}</div>
@@ -24115,7 +24876,7 @@ function BagModal({ g, setTip }) {
     it = sel && c.bag.find((x) => x.id === sel),
     order = useMemo(() => [...c.bag].sort((a, b) => b.rar - a.rar || b.ilvl - a.ilvl), [c.bag]),
     better = useMemo(() => new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), [c.bag, c.gear, c.level]),
-    junk = c.bag.filter((x) => x.rar <= 1 && !better.has(x.id)).map((x) => x.id);
+    junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !better.has(x.id)).map((x) => x.id);
   return (
     <Win g={g} title="Bag" w={900} extra={<Wallet c={c} />}>
       <div className="g-cols">
@@ -24199,6 +24960,9 @@ function BagModal({ g, setTip }) {
               }}
             >
               Salvage {junk.length} common and uncommon
+            </button>
+            <button className="g-btn" onClick={() => g.modal("cards")}>
+              Cards ({Object.values(c.cards || {}).reduce((a, n) => a + n, 0)})
             </button>
           </div>
         </div>
@@ -24536,6 +25300,7 @@ function RefinePanel({ g, it, say }) {
                 Cancel
               </button>
             )}
+            {sure && it.cards && <span className="g-dn">Its cards would be lost too.</span>}
             <Cost cost={cost} c={c} />
           </div>
         </>
@@ -24641,7 +25406,7 @@ function SmithModal({ g, setTip }) {
 function ShopModal({ g, setTip }) {
   const c = g.c,
     better = new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)),
-    junk = c.bag.filter((x) => x.rar <= 1 && !better.has(x.id));
+    junk = c.bag.filter((x) => x.rar <= 1 && !x.cards && !better.has(x.id));
   useEffect(() => {
     if (Date.now() - (g.stockT || 0) > 300000 || c.level > g.stockL + 1) {
       g.makeStock();
@@ -24823,6 +25588,15 @@ function RiftModal({ g }) {
     L = useMemo(() => g.riftBoard(t), [g, t, c.rift.runs]);
   return (
     <Win g={g} title="Mythic rift" w={820}>
+      <div className="g-li" style={{ marginBottom: 13 }}>
+        <div>
+          <h4>MVP board</h4>
+          <p className="g-mut">Solo dungeons and world MVPs, their timers and their cards.</p>
+        </div>
+        <button className="g-btn" onClick={() => g.modal("mvp")}>
+          Open
+        </button>
+      </div>
       <div className="g-cols">
         <div>
           <div className="g-tier">
@@ -25682,6 +26456,8 @@ const MODALS = {
   settings: SettingsModal,
   keep: KeepModal,
   players: PlayersModal,
+  cards: CardsModal,
+  mvp: MvpModal,
 };
 function Modals({ g, setTip }) {
   const m = useSignal(g.sig.modal),
@@ -25782,6 +26558,8 @@ export default function Gloamreach() {
       <InvitePrompt g={g} />
       <Toasts g={g} />
       <Tip tip={tip} g={g} />
+      <CardNews g={g} />
+      <CardReveal g={g} />
     </div>
   );
 }
