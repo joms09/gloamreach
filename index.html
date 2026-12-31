@@ -3082,7 +3082,7 @@ function newCharacter(cls, name) {
         jq: {},
         adv: {},
         party: null,
-        pref: { invites: true, hud: true, autoRef: false, autoCard: false },
+        pref: { invites: true, hud: true, autoRef: false, autoCard: false, showEq: true, rsfx: true },
         xp: 0,
         asc: 0,
         gold: 50,
@@ -3240,6 +3240,8 @@ function repairCharacter(c) {
         hud: obj(c.pref).hud !== false,
         autoRef: obj(c.pref).autoRef === true,
         autoCard: obj(c.pref).autoCard === true,
+        showEq: obj(c.pref).showEq !== false,
+        rsfx: obj(c.pref).rsfx !== false,
     };
     return out;
 }
@@ -4577,6 +4579,34 @@ class Sound {
         }
     }
 }
+/* ---- The forge's own sounds, made on the spot: a ring that climbs with the refine level, a dull thud, a shatter ---- */
+Sound.prototype.forge = function (what, up = 0) {
+    if (document.hidden || !this.ctx || this.ctx.state !== "running" || this.set.master <= 0 || this.set.sfx <= 0)
+        return false;
+    const T = (o) => this.tone(o), N = (o) => this.noise(o);
+    N({ f: 3600, q: 2.4, d: 0.05, v: 0.42 });
+    T({ f: 210, f2: 90, d: 0.07, v: 0.4, type: "triangle" });
+    if (what === "ok") {
+        const f = 880 * Math.pow(2, Math.min(15, up) / 13);
+        [1, 2.76, 5.4].forEach((k, i) => T({ f: Math.min(9000, f * k), d: 0.75 - i * 0.18, v: 0.2 / (i + 1), at: 0.04, wet: 1 }));
+        T({ f: f * 1.5, d: 0.5, v: 0.13, at: 0.12, type: "triangle", wet: 1 });
+        if (up >= 10)
+            T({ f: f * 2, d: 0.9, v: 0.12, at: 0.2, type: "triangle", wet: 1 });
+    }
+    else if (what === "none") {
+        T({ f: 145, f2: 58, d: 0.24, v: 0.6, at: 0.04, type: "triangle" });
+        T({ f: 233, d: 0.12, v: 0.16, at: 0.04, type: "square", lp: 700 });
+        N({ f: 420, f2: 160, d: 0.16, v: 0.3, at: 0.04, type: "lowpass" });
+    }
+    else {
+        N({ f: 5200, f2: 1100, q: 0.7, d: 0.3, v: 0.5, at: 0.04, type: "highpass" });
+        [2140, 3170, 1610, 2730].forEach((f, i) => T({ f, f2: f * 0.8, d: 0.12, v: 0.13, at: 0.05 + i * 0.055, type: "square", lp: 5200, wet: 1 }));
+        T({ f: 120, f2: 38, d: what === "brk" ? 0.5 : 0.28, v: what === "brk" ? 0.75 : 0.45, at: 0.04 });
+        if (what === "brk")
+            N({ f: 900, f2: 120, d: 0.5, v: 0.5, at: 0.06, type: "lowpass", wet: 1 });
+    }
+    return true;
+};
 /* ============================ 6. PROCEDURAL ART ============================
    Storybook look: warm sage, antique ivory, terracotta and amber light, lavender
    shade, and dark sepia ink instead of black. Everything is painted once into an
@@ -8470,6 +8500,22 @@ const NPC_LOOK = {
         long: 17,
     },
 };
+NPC_LOOK.mentor = {
+    gear: "crown",
+    robe: 1,
+    cloth: "#a8443c",
+    cloth2: "#6e2a34",
+    under: "#fff3d6",
+    metal: "#ecc26a",
+    metal2: "#a87a3a",
+    trim: "#f4cf80",
+    glow: "#ffe7a0",
+    skin: "#f3c9a4",
+    hair: ["#8a8494", "#c4bcca", "#efeaf2"],
+    eye: "#7a5434",
+    prop: "book",
+    long: 15,
+};
 NPC_LOOK.kafra = {
     gear: "beret",
     cloth: "#3f6fa8",
@@ -11896,6 +11942,7 @@ class World {
             { id: "board", x: 190, y: -290, name: "Quest Board", role: "Bounties", obj: true, look: "keeper", kx: 244, ky: -286 },
             { id: "portal", x: 40, y: 490, name: "Mythic Rift", role: "Portal", obj: true },
             { id: "kafra", z: "hub", look: "kafra", name: "Kafra Wren", role: "Warp Service", x: 118, y: -212 },
+            { id: "jobm", look: "mentor", name: "Edda", role: "Job Master", x: -118, y: -212 },
         ];
         for (const z of ZONE_KEYS) {
             const w = this.way[z], n = { fields: "Pim", woods: "Tamsy", cavern: "Odile", ash: "Berrin", frost: "Yuki", obsid: "Sable" }[z];
@@ -13577,6 +13624,8 @@ class Game {
             pinv: new Signal(null),
             pchat: new Signal([]),
             offer: new Signal(null),
+            chip: new Signal(null),
+            duel: new Signal(null),
         };
         this.path = null;
         this.farm = null;
@@ -13596,6 +13645,8 @@ class Game {
         this.input = new Input(this);
         this.net = new Net(this);
         this.view = new View(this);
+        this.duel = null;
+        this.profs = new Map();
         this.gm = { ok: false, god: false, speed: 1, key: null, rates: null };
         this.time = 0;
         this.day = 0.71;
@@ -17788,7 +17839,7 @@ Object.assign(Game.prototype, {
                 this.boardZ = a.ref.z;
             if (a.id === "dgate")
                 this.dgSel = a.ref.d;
-            this.modal({ smith: "smith", merchant: "shop", board: "board", portal: "rift", kafra: "map", zboard: "eden", dgate: "dungeons" }[a.id]);
+            this.modal({ smith: "smith", merchant: "shop", board: "board", portal: "rift", kafra: "map", zboard: "eden", dgate: "dungeons", jobm: "jobs" }[a.id]);
             return;
         }
         if (a.kind === "node") {
@@ -18012,7 +18063,9 @@ Object.assign(Game.prototype, {
         }
         else
             for (const e of this.enemies)
-                if (this.alive(e) && (q.kind === "mini" ? e.rare : q.kind === "bounty" ? e.elite : e.type === q.target)) {
+                if (this.alive(e) &&
+                    w.zoneAt(e.x, e.y) === q.zone &&
+                    (q.kind === "mini" ? e.rare : q.kind === "bounty" ? e.elite : e.type === q.target)) {
                     const dd = d2(e.x, e.y, p.x, p.y);
                     if (dd < m) {
                         m = dd;
@@ -18448,8 +18501,7 @@ Object.assign(Game.prototype, {
             this.replaceItem({ ...it, up: to });
         if (what === "ok")
             this.quest("craft", "upgrade", "hub");
-        this.act(what === "ok" ? "forge" : "deny", true);
-        this.persist(true);
+        this.act("", true);
         return { what, from, to, name: it.name };
     },
     /* The least valuable spare copy: same kind of gear, same base, not broken, not worn. */
@@ -22127,6 +22179,8 @@ Object.assign(Game.prototype, {
             this.gm.rates = null;
             this.setRates(r);
         }
+        else if (b.k === "peek")
+            this.peekAnswer(b, p.id);
         else if (b.k === "note")
             this.gmNote(b.text, b.n);
         else if (b.k === "drop")
@@ -23247,24 +23301,6 @@ Object.assign(Game.prototype, {
         if (o.chill && !e.dead)
             e.chill = Math.max(e.chill || 0, o.chill);
         return r;
-    };
-}
-/* The trial can be walked to from the quest list like any other quest. */
-{
-    const by = Game.prototype.questBy, have = Game.prototype.questHave;
-    Game.prototype.questBy = function (key) {
-        if (!/^job/.test(key || ""))
-            return by.call(this, key);
-        const c = this.c, t = (c.job || 0) + 1, q = t <= 4 && openLines(c).includes(+key[3]) ? jobTrial(c, +key[3], t) : null;
-        return !q || trialHave(c, q) >= q.need
-            ? null
-            : { ...q, id: key + t, kind: q.kind === "mvp" ? (q.zone === "rift" ? "dungeon" : "boss") : q.kind };
-    };
-    Game.prototype.questHave = function (key) {
-        if (!/^job/.test(key || ""))
-            return have.call(this, key);
-        const q = this.questBy(key);
-        return q ? trialHave(this.c, q) : -1;
     };
 }
 /* ---- MVP dungeons, card drops, and card news for everyone in the shard ---- */
@@ -24460,6 +24496,997 @@ Object.assign(Game.prototype, {
         return { x: dx / l, y: dy / l };
     },
 });
+/* ---- Job quests: walking to them, and turning them in with the Job Master ----
+   This file has to come after the pathing file. When these lookups were set up before it, pathing replaced them and a tap did nothing. */
+const JOB_NPC = "jobm", HOP_GAIN = 900;
+{
+    const G = Game.prototype, by = G.questBy, have = G.questHave, spot = G.questSpot, reach = G.arriveAt, done = G.pathDone, go = G.goQuest;
+    Object.assign(G, {
+        /* "job0" and "job1": the trial of that line's next job, and once that is done, the way to the Job Master. */
+        questBy(key) {
+            if (!/^job[01]$/.test(key || ""))
+                return by.call(this, key);
+            const c = this.c, l = +key[3], t = (c.job || 0) + 1;
+            if (t > 4 || !openLines(c).includes(l))
+                return null;
+            const k = jobCheck(c, l), q = k && k.q;
+            if (!q)
+                return null;
+            const name = jobTitle(c, l, t);
+            if (k.trial.ok)
+                return {
+                    id: key + t + "r",
+                    kind: "npc",
+                    target: JOB_NPC,
+                    zone: "hub",
+                    need: 1,
+                    title: k.ok ? `Ready to Advance: ${name}` : `${name}: trial done`,
+                };
+            return {
+                ...q,
+                id: key + t,
+                mvp: q.kind === "mvp" ? q.target : null,
+                kind: q.kind === "mvp" ? (q.zone === "rift" ? "dungeon" : "boss") : q.kind,
+            };
+        },
+        questHave(key) {
+            if (!/^job/.test(key || ""))
+                return have.call(this, key);
+            const q = this.questBy(key);
+            return !q ? -1 : q.kind === "npc" ? 0 : trialHave(this.c, q);
+        },
+        questSpot(which) {
+            const q = which || (this.trackId && this.questBy(this.trackId));
+            if (q && q.kind === "npc")
+                return this.world.kind === "reach" ? this.world.npcs.find((n) => n.id === q.target) || null : null;
+            return spot.call(this, which);
+        },
+        arriveAt(q, s) {
+            return q.kind === "npc" ? 74 : reach.call(this, q, s);
+        },
+        pathDone(q, s) {
+            done.call(this, q, s);
+            if (q.kind === "npc") {
+                if (this.combat <= 0)
+                    this.modal("jobs");
+            }
+            else if (q.kind === "dgn") {
+                this.dgSel = q.target;
+                if (this.combat <= 0)
+                    this.modal("dungeons");
+            }
+            else if (q.kind === "dungeon" && q.mvp) {
+                if (this.combat <= 0)
+                    this.modal("mvp");
+            }
+            else if (q.kind === "boss" && this.world.kind === "reach") {
+                const z = BOSSES[q.target].zone, left = (this.bossCd[z] || 0) - this.time;
+                if (left > 0)
+                    this.toast(`${BOSSES[q.target].name.split(",")[0]} returns in ${mmss(left)}`, "info");
+            }
+        },
+        /* Far away? Take the nearest open waypoint first. Quest warps cost nothing. */
+        goQuest(key) {
+            if (!(this.path && this.path.key === key))
+                this.questHop(key);
+            return go.call(this, key);
+        },
+        questHop(key) {
+            const q = this.c && this.questBy(key), p = this.p;
+            if (!q || !p || p.state === "dead" || this.world.kind !== "reach" || this.combat > 0 || this.duelOn())
+                return false;
+            this.openWays();
+            const s = this.questSpot(q);
+            if (!s)
+                return false;
+            const z = this.world.zoneAt(s.x, s.y), L = ["hub", ...(ZONE_KEYS.includes(z) ? [z, z + "2"] : []), ...(q.kind === "dgn" ? ["dg:" + q.target] : [])];
+            let best = null, m = hyp(s.x - p.x, s.y - p.y) - HOP_GAIN;
+            for (const k of L) {
+                if (!placeOpen(this.c, k))
+                    continue;
+                const o = this.spotOf(k), d = o ? hyp(o.x - s.x, o.y - s.y) : 1e9;
+                if (d < m) {
+                    m = d;
+                    best = k;
+                }
+            }
+            return !!best && this.warp(best, { quiet: true, free: true });
+        },
+        /* Every zone the hero is old enough for counts as visited, on saves from before the wider world too. */
+        openWays() {
+            const c = this.c;
+            for (const z of ZONE_KEYS)
+                if (c.level >= ZONES[z].min && !c.way[z]) {
+                    c.way = { ...c.way, [z]: 1 };
+                    this.changed();
+                }
+        },
+        /* Once a second. A walk that began in a fight takes the waypoint as soon as the fight is over. */
+        questTick() {
+            if (!this.p)
+                return;
+            this.openWays();
+            const P = this.path;
+            if (P && !P.hop && this.combat <= 0 && P.t > 1) {
+                P.hop = true;
+                const k = P.key;
+                if (this.questHop(k))
+                    go.call(this, k);
+            }
+        },
+    });
+}
+/* A 2nd Job is a choice of two until it is taken. */
+const jobTitle = (c, l, t) => (t === 2 ? JOB_LINES[c.cls][l].br.map((b) => b[0]).join(" / ") : lineName(c.cls, l, t, c.br));
+/* ---- Other players: tapping them, their profile and gear, and friendly duels ---- */
+const PACK = (it, broken) => [
+    it.slot,
+    it.base,
+    it.nm || 0,
+    it.uniq || 0,
+    it.rar,
+    it.ilvl,
+    it.up || 0,
+    (it.aff || []).map((a) => [a.k, Math.round(a.v * 100) / 100]),
+    it.cards || 0,
+    broken || it.broken ? 1 : 0,
+    it.cls || 0,
+];
+/* Rebuilt from our own tables, so nothing odd from the network is ever shown. */
+const UNPACK = (r) => {
+    if (!Array.isArray(r) || !SLOTS.includes(r[0]))
+        return null;
+    const it = makeGear({
+        slot: r[0],
+        base: r[1],
+        nm: r[2],
+        uniq: typeof r[3] === "string" ? r[3] : undefined,
+        rar: r[4],
+        ilvl: r[5],
+        up: r[6],
+        aff: (Array.isArray(r[7]) ? r[7] : []).slice(0, 6).map((a) => (Array.isArray(a) ? { k: a[0], v: a[1] } : null)),
+        cards: Array.isArray(r[8]) ? r[8].filter((k) => typeof k === "string") : undefined,
+        cls: r[10],
+    });
+    if (r[9] === 1)
+        it.broken = true;
+    return it;
+};
+/* The numbers on a profile. HIT and FLEE decide misses in duels. */
+const pubStats = (c, s) => {
+    const b = s.wd * (1 + s.dmg / 100);
+    return [
+        s.hp,
+        b * (1 + Math.max(s.str, s.agi) * 0.009),
+        b * (1 + s.int * 0.009),
+        s.armor,
+        100 + c.level + s.agi * 0.3 + s.crit,
+        100 + c.level + s.agi * 0.5 + s.speedPct,
+    ].map((v) => Math.round(v));
+};
+const STAT_PUB = ["HP", "ATK", "MATK", "DEF", "HIT", "FLEE"], DUEL_ASK = 15000, DUEL_FAR = 1000, DUEL_MAX = 180, DUEL_HP = 4;
+Object.assign(Game.prototype, {
+    /* ===== who is under the finger ===== */
+    mateAt(sx, sy) {
+        const w = this.view.toWorld(sx, sy);
+        let b = null, m = 1;
+        for (const o of [...this.net.mates, ...this.bots]) {
+            if (o.state === "dead" || (o.fl || 0) & PF.vanish)
+                continue;
+            const d = hyp((o.x - w.x) / 30, (o.y - 28 / TILT - w.y) / 50);
+            if (d < m) {
+                m = d;
+                b = o;
+            }
+        }
+        return b;
+    },
+    pickMate(o) {
+        if (!o || this.duelOn())
+            return;
+        this.sig.chip.set({ id: o.id, bot: !!o.bot, at: Date.now() });
+        this.snd.play("click");
+    },
+    who(id) {
+        return this.net.peers.get(id) || this.bots.find((b) => b.id === id) || null;
+    },
+    /* ===== profiles ===== */
+    myGear() {
+        const c = this.c;
+        return SLOTS.map((s) => c.gear[s] || c.bag.find((x) => x.broken && x.slot === s && x.cls === c.cls))
+            .filter(Boolean)
+            .map((it) => PACK(it));
+    },
+    myProfile() {
+        const c = this.c, hid = c.pref.showEq === false, s = computeStats(c);
+        return {
+            jl: jobLevel(c),
+            j: c.job || 0,
+            l: c.line === 1 ? 1 : 0,
+            b: c.br || 0,
+            hid: hid ? 1 : 0,
+            st: hid ? 0 : pubStats(c, s),
+            eq: hid ? 0 : this.myGear(),
+        };
+    },
+    /* Sent when something on it changed or someone new arrived, at most every 4 seconds. */
+    profTick() {
+        const N = this.net;
+        if (!this.p || !N.on || !N.joined || !N.peers.size) {
+            this.profWho = "";
+            return;
+        }
+        const who = [...N.peers.keys()].sort().join(), body = this.myProfile(), key = JSON.stringify(body) + this.c.level;
+        if ((key === this.profKey && who === this.profWho && !this.profAsk) || Date.now() - (this.profAt || 0) < 4000)
+            return;
+        if (this.gmPost("prof", { ...body, n: uid() })) {
+            this.profKey = key;
+            this.profWho = who;
+            this.profAt = Date.now();
+            this.profAsk = false;
+        }
+    },
+    profTake(p) {
+        const m = p && this.net.peers.get(p.id);
+        if (!m || !m.name || !m.hero || !cleanText(p.n, 30) || this.once("prof", p) || !this.may("prof", m.hero, 8, 10000))
+            return;
+        if (p.to && p.to !== this.net.id)
+            return;
+        if (p.q === 1) {
+            this.profAsk = true;
+            return;
+        }
+        if (p.x) {
+            this.peekOpen(m, p);
+            return;
+        }
+        const was = this.profs.get(m.hero), o = {
+            jl: Math.round(num(p.jl, 1, JOB_MAX, 1)),
+            job: Math.round(num(p.j, 0, 4)),
+            line: p.l === 1 ? 1 : 0,
+            br: p.b === 1 || p.b === 2 ? p.b : 0,
+            hid: p.hid === 1,
+            st: Array.isArray(p.st) && p.hid !== 1 ? STAT_PUB.map((_, i) => Math.round(num(p.st[i], 0, 1e9))) : null,
+            eq: Array.isArray(p.eq) && p.hid !== 1 ? p.eq.slice(0, SLOTS.length).map(UNPACK).filter(Boolean) : null,
+            at: Date.now(),
+        };
+        if (o.hid && was && was.peek && this.gm.ok) {
+            o.peek = was.peek;
+        }
+        this.profs.delete(m.hero);
+        this.profs.set(m.hero, o);
+        if (this.profs.size > 40)
+            this.profs.delete(this.profs.keys().next().value);
+        this.changed();
+    },
+    /* A stand-in's profile is made up once, from their name. */
+    botProfile(b) {
+        if (b.prof)
+            return b.prof;
+        const c = newCharacter(b.cls, b.name), L = b.level;
+        c.level = L;
+        c.job = L >= 90 ? 4 : L >= 70 ? 3 : L >= 40 ? 2 : L >= 10 ? 1 : 0;
+        c.line = b.look % 2;
+        c.jlv = clamp(Math.round(L * 0.7), 1, JOB_MAX);
+        c.attr = { ...c.attr, [CLASSES[b.cls].main]: Math.round(attrTotal(L) * 0.6), vit: Math.round(attrTotal(L) * 0.4) };
+        for (const s of SLOTS) {
+            const it = rollItem({ cls: b.cls, slot: s, ilvl: L, rar: irnd(1, 3) });
+            it.up = irnd(0, Math.min(9, 2 + Math.floor(L / 10)));
+            const k = Object.keys(CARDS).filter((q) => cardFits(q, it) && !cardMvp(q));
+            if (k.length && chance(0.5))
+                it.cards = [pick(k)];
+            c.gear[s] = it;
+        }
+        const s = computeStats(c);
+        return (b.prof = {
+            jl: c.jlv,
+            job: c.job,
+            line: c.line,
+            br: 0,
+            hid: false,
+            st: pubStats(c, s),
+            eq: SLOTS.map((k) => c.gear[k]),
+            dr: s.dr,
+        });
+    },
+    /* Everything the profile window shows for a peer id, a party hero, or yourself. */
+    profileOf(q) {
+        const c = this.c, me = !q || q.h === this.myHero();
+        if (me) {
+            const s = computeStats(c);
+            return {
+                me,
+                name: c.name,
+                cls: c.cls,
+                level: c.level,
+                job: c.job || 0,
+                line: c.line === 1 ? 1 : 0,
+                br: c.br || 0,
+                jl: jobLevel(c),
+                st: pubStats(c, s),
+                eq: this.myGear().map(UNPACK).filter(Boolean),
+                hidden: c.pref.showEq === false,
+            };
+        }
+        const b = q.id && this.bots.find((x) => x.id === q.id);
+        if (b) {
+            const o = this.botProfile(b);
+            return { ...o, id: b.id, bot: true, name: b.name, cls: b.cls, level: b.level };
+        }
+        const m = q.id ? this.net.peers.get(q.id) : this.partyPeer(q.h), h = m ? m.hero : q.h, o = this.profs.get(h), r = c.party && c.party.L.find((x) => x.h === h);
+        if (!m && !r)
+            return null;
+        const base = m ? { id: m.id, h, name: m.name, cls: m.cls, level: m.level } : { h, name: r.name, cls: r.cls, level: r.level, off: true };
+        const peek = o && o.hid && o.peek && this.gm.ok ? o.peek : null;
+        return {
+            ...base,
+            job: o ? o.job : r ? r.job : null,
+            line: o ? o.line : r ? r.line : 0,
+            br: o ? o.br : r ? r.br : 0,
+            jl: o ? o.jl : null,
+            st: peek ? peek.st : o && o.st,
+            eq: peek ? peek.eq : o && o.eq,
+            hid: !!(o && o.hid && !peek),
+            peek: !!peek,
+            wait: !o,
+        };
+    },
+    inspect(q) {
+        this.sig.chip.set(null);
+        this.profQ = q || null;
+        const o = this.profileOf(q);
+        if (!o) {
+            this.toast("That player is gone", "warn");
+            return false;
+        }
+        if (o.id && !o.bot && !o.me && this.may("ask1", o.h, 1, 3000)) {
+            this.gmPost("prof", { q: 1, to: o.id, n: uid() });
+            if (this.gm.ok)
+                this.peek(o.id);
+        }
+        this.sig.modal.set(null);
+        setTimeout(() => {
+            if (this.p)
+                this.modal("profile");
+        }, 0);
+        return true;
+    },
+    /* A GM may look at hidden gear. The request is signed, and the answer is locked so only that GM can read it. */
+    async peek(id) {
+        const S = window.crypto.subtle, A = { name: "ECDH", namedCurve: "P-256" };
+        try {
+            if (!this.peekKey)
+                this.peekKey = await S.generateKey(A, false, ["deriveKey"]);
+            return await this.gmSend({ k: "peek", to: id, pk: b64(await S.exportKey("raw", this.peekKey.publicKey)) });
+        }
+        catch (e) {
+            return false;
+        }
+    },
+    async peekAnswer(b, from) {
+        if (b.to !== this.net.id ||
+            typeof b.pk !== "string" ||
+            b.pk.length > 200 ||
+            !this.c ||
+            this.c.pref.showEq !== false ||
+            !this.may("peek", "", 3, 10000))
+            return;
+        const S = window.crypto.subtle, A = { name: "ECDH", namedCurve: "P-256" };
+        try {
+            const mine = await S.generateKey(A, false, ["deriveKey"]), key = await S.deriveKey({ name: "ECDH", public: await S.importKey("raw", unb64(b.pk), A, false, []) }, mine.privateKey, { name: "AES-GCM", length: 256 }, false, ["encrypt"]), iv = window.crypto.getRandomValues(new Uint8Array(12)), x = await S.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify({ st: pubStats(this.c, computeStats(this.c)), eq: this.myGear() })));
+            this.gmPost("prof", { to: from, x: b64(x), iv: b64(iv), pk: b64(await S.exportKey("raw", mine.publicKey)), n: uid() });
+        }
+        catch (e) {
+            /* no answer is fine */
+        }
+    },
+    async peekOpen(m, p) {
+        if (!this.gm.ok ||
+            !this.peekKey ||
+            typeof p.x !== "string" ||
+            p.x.length > 16000 ||
+            typeof p.iv !== "string" ||
+            typeof p.pk !== "string")
+            return;
+        const S = window.crypto.subtle;
+        try {
+            const key = await S.deriveKey({ name: "ECDH", public: await S.importKey("raw", unb64(p.pk), { name: "ECDH", namedCurve: "P-256" }, false, []) }, this.peekKey.privateKey, { name: "AES-GCM", length: 256 }, false, ["decrypt"]), o = JSON.parse(new TextDecoder().decode(await S.decrypt({ name: "AES-GCM", iv: unb64(p.iv) }, key, unb64(p.x)))), r = this.profs.get(m.hero);
+            if (!r || !Array.isArray(o.eq) || !Array.isArray(o.st))
+                return;
+            r.peek = {
+                st: STAT_PUB.map((_, i) => Math.round(num(o.st[i], 0, 1e9))),
+                eq: o.eq.slice(0, SLOTS.length).map(UNPACK).filter(Boolean),
+            };
+            this.changed();
+        }
+        catch (e) {
+            /* not for us */
+        }
+    },
+    /* ===== duels: asking ===== */
+    duelOn() {
+        const D = this.duel;
+        return !!D && (D.phase === "count" || D.phase === "on");
+    },
+    duelSet(D) {
+        this.duel = D;
+        this.sig.duel.set(D ? { ...D } : null);
+    },
+    duelSend(t, o = {}, D = this.duel) {
+        return !!D && !D.bot && this.gmPost("duel", { t, to: D.id, d: D.d, n: uid() + Math.floor(R() * 1e6).toString(36), ...o });
+    },
+    duelAsk(id) {
+        const no = (t) => {
+            this.toast(t, "warn");
+            this.snd.play("deny");
+            return false;
+        }, o = this.who(id), p = this.p;
+        this.sig.chip.set(null);
+        if (!o || !p)
+            return no("That player is gone");
+        if (this.duel)
+            return no("You already have a duel open");
+        if (p.state === "dead" || this.world.kind !== "reach")
+            return no("You can't duel here");
+        if (o.zone === "rift" || o.state === "dead" || o.away || hyp(o.x - p.x, o.y - p.y) > 900)
+            return no(`Get closer to ${o.name} to duel`);
+        if (!this.may("duelme", o.hero || o.id, 1, 5000))
+            return no("Give them a moment");
+        const D = {
+            id,
+            d: uid() + Math.floor(R() * 1e6).toString(36),
+            hero: o.hero || "",
+            name: o.name,
+            cls: o.cls,
+            level: o.level,
+            bot: !!o.bot,
+            phase: "asked",
+            at: Date.now(),
+            hp: 1,
+            mine: 1,
+        }, c = this.c;
+        if (!D.bot && !this.duelSend("ask", { jl: jobLevel(c), j: c.job || 0, l: c.line === 1 ? 1 : 0, b: c.br || 0 }, D))
+            return no("The connection is not ready. Try again in a moment.");
+        this.duelSet(D);
+        this.toast(`Duel request sent to ${o.name}`, "info");
+        this.sig.modal.set(null);
+        if (D.bot)
+            this.after(1.1, () => {
+                if (this.duel === D && D.phase === "asked")
+                    this.duelStart();
+            });
+        return true;
+    },
+    duelAnswer(yes) {
+        const D = this.duel;
+        if (!D || D.phase !== "ask")
+            return false;
+        this.snd.play("click");
+        if (!yes) {
+            this.duelSend("no");
+            this.duelSet(null);
+            return true;
+        }
+        const m = this.who(D.id);
+        if (!m ||
+            this.p.state === "dead" ||
+            this.world.kind !== "reach" ||
+            hyp(m.x - this.p.x, m.y - this.p.y) > DUEL_FAR ||
+            !this.duelSend("yes")) {
+            this.duelSend("no");
+            this.duelSet(null);
+            this.toast("That duel can't start any more", "warn");
+            return false;
+        }
+        this.duelStart();
+        return true;
+    },
+    duelTake(p) {
+        const m = p && this.net.peers.get(p.id);
+        if (!m ||
+            !m.name ||
+            !m.hero ||
+            p.to !== this.net.id ||
+            !this.p ||
+            typeof p.t !== "string" ||
+            !cleanText(p.n, 40) ||
+            this.once("duel", p) ||
+            !this.may("duel", m.hero, 30, 6000))
+            return;
+        const d = cleanText(p.d, 40), D = this.duel, mine = D && D.d === d && D.id === m.id;
+        if (!d)
+            return;
+        if (p.t === "ask") {
+            const back = (why) => this.gmPost("duel", { t: "no", to: m.id, d, why, n: uid() + "b" });
+            if (D || this.p.state === "dead" || this.world.kind !== "reach" || !this.net.here(m)) {
+                back("busy");
+                return;
+            }
+            if (!this.may("duelask", m.hero, 1, 4000))
+                return;
+            this.duelSet({
+                id: m.id,
+                d,
+                hero: m.hero,
+                name: m.name,
+                cls: m.cls,
+                level: m.level,
+                jl: Math.round(num(p.jl, 1, JOB_MAX, 1)),
+                job: Math.round(num(p.j, 0, 4)),
+                line: p.l === 1 ? 1 : 0,
+                br: p.b === 1 || p.b === 2 ? p.b : 0,
+                bot: false,
+                phase: "ask",
+                at: Date.now(),
+                hp: 1,
+                mine: 1,
+            });
+            this.say("system", "", `${m.name} challenges you to a duel.`);
+            this.snd.play("quest");
+            return;
+        }
+        if (!mine)
+            return;
+        if (p.t === "no" && D.phase === "asked") {
+            this.duelSet(null);
+            this.duelNo(D, p.why);
+        }
+        else if (p.t === "yes" && D.phase === "asked")
+            this.duelStart();
+        else if (p.t === "stop" && D.phase === "ask")
+            this.duelSet(null);
+        else if (p.t === "hit" && this.duelOn()) {
+            D.hp = num(p.h, 0, 1, D.hp);
+            D.seen = this.time;
+            if (D.phase === "on" || D.t > 2.6)
+                for (const h of (Array.isArray(p.v) ? p.v : []).slice(0, 30))
+                    if (Array.isArray(h) && this.duelOn())
+                        this.duelHurt(num(h[0], 0, 1e9), h[1] === 1, m);
+        }
+        else if (p.t === "end" && this.duelOn())
+            this.duelEnd(p.w === "draw" ? "draw" : p.w === "lose" ? "win" : "left");
+    },
+    duelNo(D, why) {
+        this.toast(`${D.name} declined your PvP duel request.`, "warn");
+        this.snd.play("deny");
+        if (why === "busy")
+            this.say("system", "", `${D.name} is busy right now.`);
+    },
+    /* ===== duels: fighting =====
+       The opponent stands in the list of enemies while this hero acts, so every skill, shot and trap already knows how to reach them.
+       Each player works out only their own health. Nobody can fall below 1, and nothing is won or lost but the duel. */
+    duelStart() {
+        const D = this.duel, p = this.p, o = this.who(D.id);
+        if (!o) {
+            this.duelSet(null);
+            return;
+        }
+        this.stopFarm();
+        this.stopPath();
+        this.sig.modal.set(null);
+        this.sig.chip.set(null);
+        this.setTarget(null);
+        p.hp = this.s.hp;
+        const e = this.makeEnemy("knight", o.x, o.y, D.level, { id: "duel." + D.d }), i = this.enemies.indexOf(e);
+        if (i >= 0)
+            this.enemies.splice(i, 1);
+        const q = D.bot ? this.botProfile(o) : this.profs.get(D.hero);
+        Object.assign(e, {
+            duel: true,
+            name: D.name,
+            elite: false,
+            r: 14,
+            h: 52,
+            armor: 0,
+            gk: null,
+            tgt: null,
+            def: { ...e.def, id: "duel", df: 0, hp: 1, el: "neutral" },
+        });
+        e.max = q && q.st ? q.st[0] : Math.max(1, o.max || 1000);
+        e.hp = e.max;
+        D.e = e;
+        D.flee = q && q.st ? q.st[5] : 0;
+        D.hit = pubStats(this.c, this.s)[4];
+        D.phase = "count";
+        D.t = 0;
+        D.out = [];
+        D.sent = 0;
+        D.hp = D.mine = 1;
+        D.seen = this.time;
+        if (D.bot) {
+            D.dr = this.botProfile(o).dr;
+            o.tgt = o.boss = null;
+            o.state = "idle";
+        }
+        this.duelSet(D);
+        this.snd.play("telegraph");
+        this.combat = 0;
+    },
+    /* One step, before anything else moves. */
+    duelStep(dt) {
+        const D = this.duel, p = this.p;
+        if (!D)
+            return;
+        if (D.phase === "asked") {
+            if (Date.now() - D.at > DUEL_ASK + (D.bot ? 0 : 1500)) {
+                this.duelSend("stop");
+                this.duelSet(null);
+                this.duelNo(D);
+            }
+            return;
+        }
+        if (D.phase === "ask") {
+            if (Date.now() - D.at > DUEL_ASK) {
+                this.duelSend("no", { why: "time" });
+                this.duelSet(null);
+            }
+            else if (!this.net.peers.has(D.id))
+                this.duelSet(null);
+            return;
+        }
+        if (D.phase === "over") {
+            D.t += dt;
+            if (D.t > 3.2)
+                this.duelSet(null);
+            return;
+        }
+        const o = this.who(D.id), e = D.e, was = Math.ceil(3 - D.t);
+        D.t += dt;
+        if (!o ||
+            this.world.kind !== "reach" ||
+            p.state === "dead" ||
+            (!D.bot && (o.zone === "rift" || o.away)) ||
+            hyp(o.x - p.x, o.y - p.y) > DUEL_FAR) {
+            this.duelSend("end", { w: "left" });
+            this.duelEnd("left");
+            return;
+        }
+        e.x = o.x;
+        e.y = o.y;
+        e.z = o.z || 0;
+        e.px = o.px;
+        e.py = o.py;
+        e.pz = o.pz || 0;
+        e.vx = o.vx || 0;
+        e.vy = o.vy || 0;
+        e.hidden = !!((o.fl || 0) & PF.vanish);
+        e.hp = Math.max(1, D.hp * e.max);
+        e.flash = Math.max(0, (e.flash || 0) - dt);
+        e.stun = 0;
+        e.dots = {};
+        e.kx = e.ky = 0;
+        if (D.phase === "count") {
+            const n = Math.ceil(3 - D.t);
+            if (n !== was) {
+                this.snd.play(n > 0 ? "telegraph" : "quest");
+                this.sig.duel.set({ ...D });
+            }
+            if (D.t >= 3) {
+                D.phase = "on";
+                D.t = 0;
+                this.setTarget(e);
+                this.sig.duel.set({ ...D });
+                this.fx.ring(p.x, p.y, 20, 160, 0.5, "#ffd98a", 14);
+            }
+            return;
+        }
+        D.mine = clamp(p.hp / this.s.hp, 0, 1);
+        if (!D.bot) {
+            const gap = D.out.length ? 0.4 : 1.5, slow = this.net.ch && this.net.ch.live ? 1 : 2.2;
+            if (this.time - D.sent > gap * slow) {
+                D.sent = this.time;
+                this.duelSend("hit", { v: D.out.splice(0, 30), h: Math.round(D.mine * 1000) / 1000 });
+            }
+            if (this.time - D.seen > 9) {
+                this.duelEnd("left");
+                return;
+            }
+        }
+        if (D.bot)
+            this.duelBot(o, dt);
+        if (D.t > DUEL_MAX) {
+            this.duelSend("end", { w: "draw" });
+            this.duelEnd("draw");
+        }
+    },
+    /* What a blow made for monsters is worth against a hero of this level. */
+    duelLoss(v, lv, dr) {
+        return (v / (mobHp(lv) * DUEL_HP)) * 13 * mobDmg(lv) * (1 - dr);
+    },
+    duelDeal(e, v, crit, o) {
+        const D = this.duel;
+        if (!D || D.phase !== "on" || e !== D.e)
+            return;
+        const miss = D.flee ? clamp((D.flee - D.hit) * 0.002, 0, 0.25) : 0;
+        if (chance(miss)) {
+            this.fx.text(e.x, e.y, 62, "Miss", "info");
+            return;
+        }
+        e.flash = 0.12;
+        const F = this.fx, z = 32;
+        if (!o.tickd) {
+            this.sfx(crit ? "crit" : "hit", e);
+            F.sparks(e.x, e.y, z, o.ang === undefined ? R() * TAU : o.ang, 1.5, crit ? 12 : 6, crit ? "#fff2c0" : "#ffdca0");
+        }
+        const lose = this.duelLoss(v, D.level, D.bot ? D.dr : 0);
+        F.text(e.x, e.y, z + 24, fmt(Math.max(1, lose)), crit ? "crit" : "hit");
+        if (D.bot) {
+            D.hp = Math.max(0, D.hp - lose / e.max);
+            const b = this.who(D.id);
+            if (b)
+                b.hp = Math.max(1, D.hp * 100);
+            if (D.hp * e.max <= 1)
+                this.duelEnd("win");
+        }
+        else if (D.out.length < 60)
+            D.out.push([Math.round(v), crit ? 1 : 0]);
+    },
+    duelHurt(v, crit, from) {
+        const p = this.p, s = this.s, F = this.fx;
+        if (p.inv > 0) {
+            F.text(p.x, p.y, 62, "Dodged", "info");
+            this.snd.play("dodge");
+            return;
+        }
+        let d = Math.max(1, Math.round(Math.min(s.hp * 0.3, this.duelLoss(v, this.c.level, s.dr) * s.taken)));
+        this.combat = Math.max(this.combat, 2);
+        if (p.shield > 0) {
+            const a = Math.min(p.shield, d);
+            p.shield -= a;
+            d -= a;
+            if (p.shield <= 0)
+                this.endShield();
+            if (d <= 0)
+                return;
+        }
+        p.hp = Math.max(1, p.hp - d);
+        p.hurtT = 0;
+        F.text(p.x, p.y, 56, "-" + fmt(d), "hurt");
+        F.hurt = Math.min(1, F.hurt + 0.2 + d / s.hp);
+        F.shake(crit ? 0.3 : 0.12);
+        this.sfx("hurt");
+        void from;
+        if (p.hp <= 1) {
+            this.duelSend("end", { w: "lose" });
+            this.duelEnd("lose");
+        }
+    },
+    duelBot(b, dt) {
+        const p = this.p, D = this.duel, rng = CLASSES[b.cls].abilities[0] === "twinfang" ? 60 : 250, dx = p.x - b.x, dy = p.y - b.y, d = hyp(dx, dy) || 1;
+        b.tgt = b.boss = null;
+        b.wait = 9;
+        b.st = 0;
+        b.state = "duel";
+        const k = d > rng ? 1 : d < rng * 0.45 && rng > 100 ? -0.7 : 0;
+        if (k)
+            this.move(b, (dx / d) * 185 * k * dt, (dy / d) * 185 * k * dt);
+        b.mv = k ? 1 : 0;
+        b.ph += Math.abs(k) * 185 * dt * 0.052;
+        b.face = dx > 0 ? 1 : -1;
+        b.back = dy < -Math.abs(dx) * 0.6;
+        if (b.atk >= 0) {
+            b.atk += dt / 0.32;
+            if (b.atk >= 1)
+                b.atk = -1;
+        }
+        D.cd = (D.cd === undefined ? 0.8 : D.cd) - dt;
+        if (d < rng + 30 && D.cd <= 0) {
+            D.cd = rnd(0.8, 1.3);
+            b.atk = 0;
+            const a = Math.atan2(dy, dx), col = LOOKS[b.cls][b.look].glow;
+            if (rng < 100)
+                this.fx.slash(b.x, b.y, 26, a, 84, 1.1, 0.2, col, 1, 0.9);
+            else
+                this.fx.beam(b.x, b.y, 28, p.x, p.y, 28, col, 0.18, 4);
+            this.sfx(rng < 100 ? "swing" : "bolt", b, 0.6);
+            this.after(0.12, () => {
+                if (this.duel === D && D.phase === "on" && this.p)
+                    this.duelHurt(mobHp(Math.min(D.level, this.c.level + 5)) * rnd(0.13, 0.26), chance(0.15), b);
+            });
+        }
+    },
+    /* win, lose, draw, or left. Both walk away whole. */
+    duelEnd(r) {
+        const D = this.duel, p = this.p;
+        if (!D || !this.duelOn())
+            return;
+        if (r === "win" || r === "lose")
+            this.after(0.6, () => {
+                if (!D.bot && r === "lose")
+                    this.gmPost("duel", { t: "end", to: D.id, d: D.d, w: "lose", n: uid() + "e" });
+            });
+        D.phase = "over";
+        D.t = 0;
+        D.res = r;
+        if (this.tid === D.e.id)
+            this.setTarget(null);
+        this.enemies = this.enemies.filter((e) => e !== D.e);
+        const b = D.bot && this.who(D.id);
+        if (b) {
+            b.hp = b.max;
+            b.state = "idle";
+            b.st = 0;
+        }
+        if (p.state !== "dead") {
+            p.hp = this.s.hp;
+            p.res = 100;
+            p.sta = P_MAXSTA;
+            p.inv = Math.max(p.inv, 1.5);
+        }
+        this.combat = 0;
+        this.snd.play(r === "win" ? "level" : r === "lose" ? "death" : "quest");
+        this.fx.ring(p.x, p.y, 10, 170, 0.6, "#8fe08a", 14);
+        this.toast(r === "win"
+            ? `You won the duel against ${D.name}`
+            : r === "lose"
+                ? `${D.name} won the duel`
+                : r === "draw"
+                    ? "The duel ends in a draw"
+                    : `The duel with ${D.name} was called off`, r === "win" ? "quest" : "info");
+        if (r === "win" || r === "lose")
+            this.say("system", "", `${r === "win" ? this.c.name : D.name} won a duel against ${r === "win" ? D.name : this.c.name}.`);
+        this.duelSet(D);
+    },
+    duelQuit() {
+        if (!this.duelOn())
+            return;
+        this.duelSend("end", { w: "left" });
+        this.duelEnd("left");
+    },
+    /* ===== the forge button ===== */
+    /* One blow at a time: taps that come faster than the hammer are dropped before anything is paid. */
+    strike(id, cat, risk) {
+        const it = this.findItem(id), now = performance.now();
+        if (now - (this.forgeAt || -1e9) < 200)
+            return null;
+        if (!it || it.broken || (it.up || 0) >= MAX_UP || (refineOdds(it, cat).brk > 0 && !risk))
+            return null;
+        const cost = refineCost(it, cat), c = this.c;
+        if (c.gold < cost.gold || MATS.some((m) => c.mats[m] < (cost[m] || 0))) {
+            this.forgeAt = now;
+            this.snd.play("deny");
+            return { what: "poor", name: it.name, up: it.up || 0, n: uid() };
+        }
+        this.forgeAt = now;
+        const r = this.refine(id, cat);
+        if (r && c.pref.rsfx !== false)
+            this.snd.forge(r.what, r.to);
+        return r ? { ...r, n: uid() } : null;
+    },
+});
+let duelAside;
+/* The stand-in for the opponent is only there while this hero acts. Monsters, sharing and drawing never see it. */
+{
+    const G = Game.prototype;
+    duelAside = (o, k) => {
+        const f = o[k];
+        o[k] = function (...a) {
+            const g = this.g || this, D = g.duel, i = D && D.e ? g.enemies.indexOf(D.e) : -1;
+            if (i < 0)
+                return f.apply(this, a);
+            g.enemies.splice(i, 1);
+            try {
+                return f.apply(this, a);
+            }
+            finally {
+                if (g.duel === D && g.duelOn())
+                    g.enemies.push(D.e);
+            }
+        };
+    };
+    for (const k of ["stepEnemies", "manage", "resetField"])
+        duelAside(G, k);
+    for (const k of ["step", "manage", "flush"])
+        if (Net.prototype[k])
+            duelAside(Net.prototype, k);
+    const step = G.step;
+    G.step = function (dt) {
+        if (this.duel && this.p) {
+            this.duelStep(dt);
+            if (this.duelOn() && !this.enemies.includes(this.duel.e))
+                this.enemies.push(this.duel.e);
+        }
+        return step.call(this, dt);
+    };
+    const dmg = G.damage;
+    G.damage = function (e, v, crit, o = {}) {
+        if (e.duel) {
+            this.duelDeal(e, v, crit, o);
+            return false;
+        }
+        return dmg.call(this, e, v, crit, o);
+    };
+    const kill = G.kill;
+    G.kill = function (e, mine) {
+        return e.duel ? undefined : kill.call(this, e, mine);
+    };
+    /* Monsters leave duelists alone, and nobody drinks or drains their way through a duel. */
+    const hurt = G.hurt;
+    G.hurt = function (...a) {
+        return this.duelOn() ? false : hurt.apply(this, a);
+    };
+    const heal = G.heal;
+    G.heal = function (v, q) {
+        return heal.call(this, this.duelOn() ? v * 0.2 : v, q);
+    };
+    const potion = G.potion;
+    G.potion = function (k) {
+        if (this.duelOn() && k === "hp") {
+            this.toast("No health potions in a duel", "warn");
+            return undefined;
+        }
+        return potion.call(this, k);
+    };
+    const pt = G.partyTick;
+    G.partyTick = function () {
+        pt.call(this);
+        this.profTick();
+        this.questTick();
+        const q = this.sig.chip.v;
+        if (q && (Date.now() - q.at > 9000 || !this.who(q.id)))
+            this.sig.chip.set(null);
+    };
+    const start = G.start;
+    G.start = function (...a) {
+        this.profs = new Map();
+        this.profKey = this.profWho = "";
+        this.duelSet(null);
+        this.sig.chip.set(null);
+        this.peekKey = null;
+        return start.apply(this, a);
+    };
+    const quit = G.quit;
+    G.quit = function () {
+        this.duelQuit();
+        this.duelSet(null);
+        this.sig.chip.set(null);
+        return quit.call(this);
+    };
+    const NEW = { prof: "profTake", duel: "duelTake" }, msg = Net.prototype.message;
+    Net.prototype.message = function (e, p) {
+        if (NEW[e]) {
+            this.g[NEW[e]](p);
+            return;
+        }
+        return msg.call(this, e, p);
+    };
+    const sh = G.mateShout;
+    G.mateShout = function (m, p) {
+        if (NEW[p.k]) {
+            this[NEW[p.k]]({ ...p, id: m.id });
+            return;
+        }
+        return sh.call(this, m, p);
+    };
+    /* A short tap on somebody opens their chip. A drag is still the stick, and a tap on a monster still picks the monster. */
+    const I = Input.prototype, down = I.down, up = I.up;
+    I.down = function (e) {
+        const g = this.g, r = this.cv.getBoundingClientRect();
+        this.tapQ =
+            g.sig.screen.v === "game" && !g.sig.modal.v && (e.button || 0) === 0
+                ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), sx: e.clientX - r.left, sy: e.clientY - r.top }
+                : null;
+        return down.call(this, e);
+    };
+    I.up = function (e) {
+        const q = this.tapQ, g = this.g;
+        if (q && e.type === "pointerup" && e.pointerId === q.id) {
+            this.tapQ = null;
+            if (g.p &&
+                !g.sig.modal.v &&
+                performance.now() - q.t < 350 &&
+                hyp(e.clientX - q.x, e.clientY - q.y) < 12 &&
+                !this.enemyAt(q.sx, q.sy)) {
+                const m = g.mateAt(q.sx, q.sy);
+                if (m)
+                    g.pickMate(m);
+                else if (g.sig.chip.v)
+                    g.sig.chip.set(null);
+            }
+        }
+        return up.call(this, e);
+    };
+}
 /* ---- The wider world: waypoints, Kafra Warp, treasure chests, bounty boards, party summons ---- */
 /* Pages from before the world grew have another map, so this one meets in rooms of its own. */
 const WORLD_ROOM = "_w3";
@@ -24584,7 +25611,7 @@ Object.assign(Game.prototype, {
             return no(k.startsWith("dg:")
                 ? `${placeName(k)} opens at Base Lv ${dungeonBy(k.slice(3)).lv}`
                 : `${placeName(k)} is locked. Visit it, or reach Base Lv ${ZONES[z].min + (/2$/.test(k) ? 8 : 0)}.`);
-        const fee = warpFee(c, k);
+        const fee = o.free ? 0 : warpFee(c, k);
         if (c.gold < fee)
             return no(`This warp costs ${fmt(fee)} Zeny. You have ${fmt(c.gold)}.`);
         c.gold -= fee;
@@ -27609,6 +28636,17 @@ Object.assign(View.prototype, {
         }
     },
 });
+/* Drawing leaves the opponent's stand-in out: the real player is there already. A red ring marks them. */
+duelAside(View.prototype, "render");
+{
+    const floor = View.prototype.auraFloor;
+    View.prototype.auraFloor = function (c, px, py) {
+        floor.call(this, c, px, py);
+        const g = this.g, D = g.duel, o = D && g.duelOn() && g.who(D.id);
+        if (o)
+            this.flat(c, Art.rune("#ff5a4a", 1), o.rx === undefined ? o.x : o.rx, o.ry === undefined ? o.y : o.ry, 46, this.time * 1.2, 0.8);
+    };
+}
 /* ---- the trail to a quest ---- */
 Object.assign(View.prototype, {
     /* Dotted trail to follow and a gold marker on the target. */
@@ -28657,6 +29695,15 @@ const CSS = `
 .g-dg{width:100%;text-align:left;cursor:pointer;color:inherit;font:inherit}.g-dg.on{outline:2px solid #b98334;background:#fbe0a2!important}.g-dg small{color:#3f7a28;font-weight:700;text-align:right}#wm-zone .g-li{flex-wrap:wrap}.g-jobc .g-btn small{display:block;font-size:12px;font-weight:600}
 @media(max-width:760px){.g-wm{grid-template-columns:minmax(0,1fr);gap:9px}.g-wm .g-map{max-width:100%;max-height:none;width:min(100%,calc(100vh - 330px))}.g-map button.pin{font-size:11.5px;padding:3px 6px}.g-map button.pin small{font-size:10.5px}.g-map button.dgp{width:22px;height:22px;font-size:11px}.g-jobs li b{font-size:12px}}
 @media(max-height:520px){.g-wm .g-map{max-height:calc(100vh - 92px);max-width:calc(100vh - 92px)}.g-map button.pin{font-size:11px;padding:2px 5px}.g-map button.pin small{font-size:10px}.g-map button.dgp{width:20px;height:20px;font-size:10px}}
+.g-chip{position:fixed;z-index:41;left:50%;bottom:calc(168px + var(--sb));transform:translateX(-50%);max-width:calc(100vw - 24px - var(--sl) - var(--sr));padding:8px 11px;pointer-events:auto;text-align:center}.g-chip p{margin:0 0 6px;font-size:15px}.g-chip .g-btns{justify-content:center;flex-wrap:nowrap}.touch .g-chip{bottom:calc(302px + var(--sb))}.g-dask b{font-size:18px}.g-dtime{display:block;height:4px;border-radius:2px;background:#d9c496;margin:0 0 9px;overflow:hidden}.g-dtime s{display:block;height:100%;background:#c9582e;transition:width .25s linear}
+.g-duel{position:fixed;z-index:40;left:50%;top:calc(66px + var(--st));transform:translateX(-50%);width:min(310px,calc(100vw - 28px));padding:8px 12px;display:grid;gap:5px;justify-items:center;pointer-events:none}.g-duel button{pointer-events:auto}.g-hud:has(~#duel-hud) .g-track,.g-hud:has(~#duel-hud) .g-top{visibility:hidden}.g-duel p{margin:0;font-size:17px}.g-drow{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;align-items:center;width:100%;font-weight:700;font-size:14px}.g-drow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.g-dcount{position:fixed;z-index:42;left:0;right:0;top:26%;text-align:center;pointer-events:none;animation:gcount .9s ease-out both}.g-dcount b{font:800 104px/1 "Almendra",serif;color:#ffe08a;-webkit-text-stroke:3px #4a2a18;paint-order:stroke}.g-dcount p{font-size:20px;font-weight:700;color:#fff;text-shadow:0 2px 5px #3a2417}@keyframes gcount{0%{transform:scale(1.7);opacity:0}25%{transform:scale(1);opacity:1}100%{opacity:.35}}
+.g-prof{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;align-items:start}.g-pface{text-align:center}.g-pface canvas{width:140px;height:150px;display:block;margin:0 auto}.g-paura.on{border-radius:50%;box-shadow:inset 0 -18px 34px rgba(255,205,70,.65),0 0 18px rgba(255,205,70,.6)}.g-peq{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.g-peq button.g-li{width:100%;text-align:left;cursor:pointer;color:inherit;font:inherit}.g-peq .g-li.on{outline:2px solid #b98334}.g-peq .g-it{width:46px;height:46px;flex:none;position:relative}.g-peq .g-li>div{min-width:0}.g-peq h4{font-size:15px;overflow-wrap:anywhere}.g-peq p{font-size:13.5px}
+.g-fside{display:grid;align-content:start}.g-forge{padding:10px 14px 12px}.g-fhd{height:27px;display:flex;gap:9px;align-items:center;overflow:hidden}.g-fhd h4{margin:0;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.g-anv{position:relative;height:124px;border-radius:8px;overflow:hidden;background:radial-gradient(circle at 50% 78%,#8a5030,#4a2c22 72%);margin:4px 0 7px}.g-anvi{position:absolute;inset:0}.g-anvi .base{position:absolute;left:50%;bottom:2px;width:124px;margin-left:-62px;fill:#7a7480;stroke:#2c1d18;stroke-width:2}.g-anvi .it{position:absolute;left:50%;top:24px;width:52px;height:52px;margin-left:-26px;filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.g-anvi .ham{position:absolute;left:50%;top:2px;width:60px;margin-left:24px;transform-origin:92% 92%;transform:rotate(18deg);fill:#c8c2cc;stroke:#2c1d18;stroke-width:2.5}.g-anvi .ham .h{fill:#9a6a3c}
+.g-anvi.go .ham{animation:gham .3s ease-in both}@keyframes gham{0%{transform:rotate(38deg)}45%{transform:rotate(-34deg)}60%{transform:rotate(-26deg)}100%{transform:rotate(18deg)}}.g-anvi.ok .it{animation:ghot .5s .1s both}@keyframes ghot{0%{transform:scale(1)}25%{transform:scale(1.28);filter:brightness(2.2) drop-shadow(0 0 12px #ffd86a)}100%{transform:scale(1)}}.g-anvi.none,.g-anvi.down,.g-anvi.brk{animation:gshk .34s .1s both}@keyframes gshk{20%{transform:translate(-6px,2px)}40%{transform:translate(6px,-2px)}60%{transform:translate(-4px,1px)}80%{transform:translate(3px,0)}}.g-anvi.brk .it{filter:grayscale(1) brightness(.7)}.g-anvi .sp{position:absolute;left:50%;top:52px;width:5px;height:5px;border-radius:50%;background:#ffe28a;box-shadow:0 0 7px #ffb43a;opacity:0;animation:gspk .5s .12s ease-out}@keyframes gspk{0%{opacity:1;transform:rotate(var(--a)) translateX(8px)}100%{opacity:0;transform:rotate(var(--a)) translateX(var(--d))}}.g-anvi .glow{position:absolute;left:50%;top:50px;width:150px;height:150px;margin:-75px;border-radius:50%;background:radial-gradient(circle,rgba(255,226,130,.85),rgba(255,180,60,0) 68%);opacity:0;animation:gglw .5s .1s}@keyframes gglw{0%{opacity:1;transform:scale(.3)}100%{opacity:0;transform:scale(1.2)}}.g-anvi .smk{position:absolute;left:50%;top:56px;width:26px;height:26px;margin:-13px;border-radius:50%;background:rgba(190,180,176,.7);opacity:0;animation:gsmk .6s ease-out}@keyframes gsmk{0%{opacity:.8;transform:translate(var(--x),0) scale(.5)}100%{opacity:0;transform:translate(calc(var(--x)*1.6),-46px) scale(1.7)}}.g-anvi .crk{position:absolute;left:50%;top:20px;width:60px;margin-left:-30px;fill:none;stroke:#fff2dc;stroke-width:3;stroke-dasharray:90;animation:gcrk .3s .1s both}@keyframes gcrk{0%{stroke-dashoffset:90}100%{stroke-dashoffset:0}}
+.g-anv .pop{position:absolute;left:0;right:0;top:34px;text-align:center;font:800 32px/1 "Alegreya Sans",sans-serif;-webkit-text-stroke:5px #3a1f14;paint-order:stroke;color:#ffe37a;pointer-events:none;animation:gpop .85s ease-out both}.g-anv .pop.none,.g-anv .pop.poor{color:#d8d0cc}.g-anv .pop.down{color:#ffae6a}.g-anv .pop.brk{color:#ff6a54}@keyframes gpop{0%{opacity:0;transform:translateY(16px) scale(.6)}18%{opacity:1;transform:translateY(0) scale(1.2)}100%{opacity:0;transform:translateY(-34px) scale(1)}}.g-win .g-fsay{height:42px;margin:0 0 5px;padding:0 9px;display:flex;align-items:center;border-radius:6px;font-size:14.5px;line-height:1.15;overflow:hidden;animation:none;background:rgba(150,104,50,.1)}.g-f1{height:36px;overflow:hidden;font-size:14px;line-height:1.25;margin:0}.g-odds .nil,.g-fcat.nil{opacity:.42}.g-fcat.nil{pointer-events:none}.g-fcat{margin:8px 0;height:52px;overflow:hidden}.g-fcost{height:30px;flex-wrap:nowrap;overflow:hidden;align-items:center}.g-fcost small{opacity:.7}.g-fgo{width:100%;height:52px;font-size:18px;touch-action:manipulation;user-select:none;-webkit-user-select:none}.g-fgo[aria-disabled=true]{opacity:.7}
+@media(max-width:760px){.g-fcols .g-fside{order:-1}.g-prof{grid-template-columns:112px minmax(0,1fr);gap:11px}.g-pface canvas{width:108px;height:122px}.g-peq{grid-template-columns:minmax(0,1fr)}.g-duel{top:calc(152px + var(--st))}.g-chip{padding:7px 8px}.g-chip .g-btn{padding-left:9px;padding-right:9px}}
+@media(max-height:520px){.g-duel{top:calc(44px + var(--st));left:51%;width:220px}.touch .g-chip{bottom:calc(96px + var(--sb));left:44%}.g-anv{height:104px}.g-anvi .it{top:12px}.g-anvi .base{bottom:-4px}.g-fcat{margin:5px 0}}
+@media(prefers-reduced-motion:reduce){.g-anvi.go,.g-anvi.go *{animation-duration:.01s!important}}
 .g-co{justify-content:space-between;gap:8px;margin-top:5px;flex-wrap:wrap}.g-co span{font-size:15px;min-width:0;overflow-wrap:anywhere}
 `;
 /* ---- small shared pieces ---- */
@@ -29101,7 +30148,7 @@ function Tracker({ g }) {
                 need)))), trials = (c.job || 0) < 4
         ? openLines(c)
             .map((l) => ({ l, k: jobCheck(c, l) }))
-            .filter((x) => !x.k.trial.ok && (x.k.trial.have > 0 || x.k.base.ok || c.level >= x.k.base.need - 3))
+            .filter((x) => x.k.trial.ok || x.k.trial.have > 0 || x.k.base.ok || c.level >= x.k.base.need - 3)
         : [];
     return (React.createElement("div", { className: "g-track g-scroll" },
         React.createElement("button", { className: "g-qh", onClick: () => setOpen(!open), "aria-expanded": open },
@@ -29124,7 +30171,13 @@ function Tracker({ g }) {
                 React.createElement("h3", null, "The Reach is yours"),
                 React.createElement("p", null, "Take bounties and push rifts"))),
             c.bounties.map((b) => row(b.id, b.title, ZONES[b.zone] ? ZONES[b.zone].name : "Lanternrest", b.have, b.need)),
-            trials.map(({ l, k }) => row("job" + l, `Trial: ${lineName(c.cls, l, k.tier, c.br)}`, k.q.title, k.trial.have, k.trial.need))))));
+            trials.map(({ l, k }) => row("job" + l, k.ok ? `Ready to Advance: ${jobTitle(c, l, k.tier)}` : `Trial: ${jobTitle(c, l, k.tier)}`, !k.trial.ok
+                ? k.q.title
+                : k.ok
+                    ? "See the Job Master in town"
+                    : !k.base.ok
+                        ? `Needs Base Lv ${k.base.need}`
+                        : `Needs Job Lv ${k.jl.need}`, k.trial.have, k.trial.need))))));
 }
 function RightCol({ g, touch }) {
     const mm = useRef(null), zone = useSignal(g.sig.zone), n = useRef(0);
@@ -29894,6 +30947,159 @@ function FarmModal({ g }) {
                     F.kills,
                     " kills so far"))))));
 }
+/* ---- The refine panel. Everything above the button keeps its size whatever happens, so the button never moves. ---- */
+const FX_WORD = { ok: "Success", none: "Failed", down: "Failed", brk: "Broken", poor: "Not enough" };
+function Anvil({ it, fx, pops }) {
+    const k = fx && fx.what;
+    return (React.createElement("div", { className: "g-anv", "aria-hidden": "true" },
+        React.createElement("div", { key: fx ? fx.n : "still", className: "g-anvi" + (k && k !== "poor" ? " go " + k : "") },
+            React.createElement("svg", { className: "base", viewBox: "0 0 120 62" },
+                React.createElement("path", { d: "M8 8h84c2 8 12 12 24 12v8c-20 0-30 6-34 14H72v8h16v10H32V50h14v-8H36C28 30 20 26 8 22z" })),
+            React.createElement("img", { className: "it", src: itemIcon(it), alt: "" }),
+            React.createElement("svg", { className: "ham", viewBox: "0 0 70 70" },
+                React.createElement("path", { className: "h", d: "M30 32l32 32 6-6-32-32z" }),
+                React.createElement("path", { d: "M6 24L24 6l20 20-18 18z" })),
+            k === "ok" &&
+                Array.from({ length: 12 }, (_, i) => (React.createElement("i", { key: i, className: "sp", style: { "--a": i * 30 + "deg", "--d": 46 + (i % 3) * 16 + "px" } }))),
+            k === "ok" && React.createElement("i", { className: "glow" }),
+            (k === "none" || k === "down" || k === "brk") &&
+                [0, 1, 2, 3].map((i) => React.createElement("i", { key: i, className: "smk", style: { "--x": (i - 1.5) * 18 + "px", animationDelay: i * 40 + "ms" } })),
+            (k === "brk" || k === "down") && (React.createElement("svg", { className: "crk", viewBox: "0 0 60 60" },
+                React.createElement("path", { d: "M30 2l-6 16 10 8-12 12 8 6-4 14M34 26l14 6M22 38L8 34" })))),
+        pops.map((p) => (React.createElement("b", { key: p.n, className: "pop " + p.what }, p.what === "ok"
+            ? `+${p.to}`
+            : p.what === "brk"
+                ? "BROKEN"
+                : p.what === "poor"
+                    ? "NEED MORE"
+                    : p.what === "down"
+                        ? `FAIL +${p.to}`
+                        : "FAIL")))));
+}
+function RefinePanel({ g, it }) {
+    const c = g.c, [cat, setCat] = useState(""), [risk, setRisk] = useState(false), [fx, setFx] = useState(null), [pops, setPops] = useState([]), up = it.up || 0, wl = weaponLv(it), safe = refineSafe(it), top = up >= MAX_UP, nx = top ? it : { ...it, up: up + 1 }, risky = up >= safe && !top, use = risky ? cat : "", o = top ? { ok: 0, none: 0, down: 0, brk: 0 } : refineOdds(it, use), cost = refineCost(it, use), pc = (v) => Math.round(v * 100) + "%", hold = o.brk > 0 && !risk, stone = refineStone(it), off = it.broken || top || hold;
+    useEffect(() => {
+        setRisk(false);
+        setFx(null);
+        setPops([]);
+    }, [it.id]);
+    const go = () => {
+        const r = g.strike(it.id, use, risk);
+        if (!r)
+            return;
+        setFx(r);
+        setPops((L) => [...L.slice(-3), r]);
+    }, have = (k, n) => (React.createElement("span", { className: (k === "gold" ? c.gold : c.mats[k]) < n ? "g-dn" : "" },
+        React.createElement("img", { src: iconUrl(k), alt: k === "gold" ? "Zeny" : MAT_NAME[k] }),
+        fmt(n),
+        React.createElement("small", null,
+            " of ",
+            fmt(k === "gold" ? c.gold : c.mats[k]))));
+    const say = !fx
+        ? "Tap Refine as fast as you like. Each blow is paid once."
+        : fx.what === "ok"
+            ? `Success! ${fx.name} is now +${fx.to}.`
+            : fx.what === "none"
+                ? `The refine failed. ${fx.name} stays at +${fx.from}.`
+                : fx.what === "down"
+                    ? `The refine failed. ${fx.name} dropped to +${fx.to}.`
+                    : fx.what === "brk"
+                        ? `${fx.name} +${fx.from} broke. Repair it below.`
+                        : "Not enough Zeny or materials.";
+    return (React.createElement("div", { className: "g-forge", id: "forge" },
+        React.createElement("div", { className: "g-fhd" },
+            React.createElement("h4", { style: { color: inkOf(rarOf(it).color) } },
+                up > 0 ? `+${up} ` : "",
+                it.name),
+            it.broken && React.createElement("b", { className: "g-brk" }, "BROKEN")),
+        React.createElement(Anvil, { it: it, fx: fx, pops: pops }),
+        React.createElement("p", { className: "g-res g-fsay" + (fx ? " " + ({ ok: "ok", down: "no", brk: "no", poor: "no" }[fx.what] || "") : ""), role: "status" },
+            React.createElement("b", null, say)),
+        React.createElement("p", { className: "g-mut g-f1" }, top
+            ? "This is as good as Brannoc can make it."
+            : Object.keys(baseStats(it))
+                .map((k) => `${STAT_NAME[k]} ${statText(k, baseStats(it)[k])} to ${statText(k, baseStats(nx)[k])}`)
+                .join(", ")),
+        React.createElement("div", { className: "g-odds" }, [
+            ["ok", "Success", o.ok],
+            ["none", "No change", o.none],
+            ["down", "Drops one", o.down],
+            ["brk", "Breaks", o.brk],
+        ].map(([k, t, v]) => (React.createElement("div", { key: k, className: k + (v ? "" : " nil") },
+            React.createElement("b", null, pc(v)),
+            React.createElement("small", null, t))))),
+        React.createElement("div", { className: "g-fcat" + (risky ? "" : " nil") },
+            React.createElement(Seg, { label: "Catalyst", v: cat, set: setCat, opts: [
+                    ["", "None", "Catalyst"],
+                    ["enriched", "Enriched", `+10% (${c.mats.enriched})`],
+                    ["hd", "HD", `No break (${c.mats.hd})`],
+                ] })),
+        React.createElement("div", { className: "g-wal g-fcost" },
+            have("gold", cost.gold),
+            have(stone, 1),
+            (use || "") && have(use, 1)),
+        React.createElement("button", { id: "refine-go", className: "g-btn g-fgo " + (off ? "" : o.brk > 0 ? "bad" : "pri"), "aria-disabled": off, onClick: () => {
+                if (!off)
+                    go();
+            } }, it.broken ? "Broken" : top ? `+${MAX_UP}, finished` : hold ? `Can break (${pc(o.brk)}). Allow it below` : `Refine to +${up + 1}`),
+        React.createElement("div", { className: "g-set", style: { marginTop: 9 } },
+            React.createElement(Toggle, { id: "rf-risk", on: risk, set: setRisk, label: "Allow refines that can break", sub: "For this item, until you pick another. Broken gear can be repaired" }),
+            React.createElement(PrefToggle, { g: g, k: "rsfx", id: "rf-sfx", label: "Refine SFX", sub: "Anvil, thud and shatter", say: (v) => {
+                    if (v)
+                        g.snd.forge("ok", up);
+                } }),
+            React.createElement("p", { className: "g-mut" },
+                wl ? `Weapon Lv. ${wl}` : "Armor rule",
+                ". Safe up to +",
+                safe,
+                ", highest +",
+                MAX_UP,
+                "."))));
+}
+function SmithModal({ g, setTip }) {
+    void setTip;
+    const [tab, setTab] = useState("refine"), c = g.c, all = [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag], [sel, setSel] = useState(all[0] && all[0].id), it = g.findItem(sel) || all[0], rf = it && reforgeCost(it);
+    const tabs = (React.createElement("div", { className: "g-tabs", role: "tablist" }, [
+        ["refine", "Refine and repair"],
+        ["transfer", "Transfer refine"],
+        ["salvage", "Salvage"],
+    ].map(([k, t]) => (React.createElement("button", { key: k, role: "tab", "aria-selected": tab === k, className: tab === k ? "on" : "", onClick: () => setTab(k) }, t)))));
+    if (tab !== "refine")
+        return (React.createElement(Win, { key: tab, g: g, title: "Brannoc's forge", w: 900, tabs: tabs, extra: React.createElement(Wallet, { c: c, mats: false }) }, tab === "transfer" ? React.createElement(TransferPanel, { g: g }) : React.createElement(SalvagePanel, { g: g })));
+    return (React.createElement(Win, { key: "refine", g: g, title: "Brannoc's forge", w: 900, tabs: tabs, extra: React.createElement(Wallet, { c: c, mats: false }) },
+        React.createElement("div", { className: "g-cols g-fcols" },
+            React.createElement("div", null,
+                React.createElement("h3", { className: "g-h" }, "Equipped"),
+                React.createElement("div", { className: "g-grid" }, SLOTS.map((s) => c.gear[s] && React.createElement(ItemBtn, { key: s, it: c.gear[s], on: it && it.id === c.gear[s].id, onClick: () => setSel(c.gear[s].id) }))),
+                React.createElement("h3", { className: "g-h", style: { marginTop: 13 } }, "In your bag"),
+                c.bag.length ? (React.createElement("div", { className: "g-grid" }, [...c.bag]
+                    .sort((a, b) => b.rar - a.rar || b.ilvl - a.ilvl)
+                    .map((x) => (React.createElement(ItemBtn, { key: x.id, it: x, on: it && it.id === x.id, onClick: () => setSel(x.id) }))))) : (React.createElement("p", { className: "g-mut" }, "Nothing in here yet.")),
+                React.createElement("div", { className: "g-mats", style: { marginTop: 13 } },
+                    React.createElement(Wallet, { c: c, mats: MATS }),
+                    React.createElement("button", { className: "g-btn sm", disabled: c.mats.ore < SMELT, onClick: () => g.smelt("oridecon") },
+                        SMELT,
+                        " ore to Oridecon"),
+                    React.createElement("button", { className: "g-btn sm", disabled: c.mats.ore < SMELT, onClick: () => g.smelt("elunium") },
+                        SMELT,
+                        " ore to Elunium"))),
+            React.createElement("div", { className: "g-fside" }, it ? (React.createElement("div", { className: "g-pan" },
+                React.createElement(RefinePanel, { g: g, it: it }),
+                React.createElement("div", { style: { padding: "0 14px 14px", display: "grid", gap: 12 } },
+                    it.broken && React.createElement(RepairPanel, { key: it.id, g: g, it: it }),
+                    React.createElement(ItemCard, { it: it, c: c, compare: false }),
+                    React.createElement("div", { className: "g-btns" },
+                        React.createElement(LockBtn, { g: g, it: it })),
+                    !it.broken && it.aff.length > 0 && (React.createElement("div", null,
+                        React.createElement("h3", { className: "g-h" }, "Reforge a property"),
+                        React.createElement("div", { className: "g-btns" }, it.aff.map((a, i) => (React.createElement("button", { key: i, className: "g-btn sm", onClick: () => g.reforge(it.id, i) },
+                            STAT_NAME[a.k],
+                            " +",
+                            statText(a.k, affVal(it, a)))))),
+                        React.createElement("p", { className: "g-mut", style: { marginTop: 6, display: "flex", gap: 8, flexWrap: "wrap" } },
+                            "Each reroll costs ",
+                            React.createElement(Cost, { cost: rf, c: c }))))))) : (React.createElement("div", { className: "g-note" }, "Bring Brannoc some gear."))))));
+}
 /* ---- refine transfer, salvage by rarity, item locks ---- */
 const LockBtn = ({ g, it }) => (React.createElement("button", { className: "g-btn sm", "aria-pressed": !!it.locked, onClick: () => g.setLock(it.id, !it.locked) }, it.locked ? "Unlock" : "Lock"));
 const AutoCards = ({ g, id }) => (React.createElement(Toggle, { id: id, on: !!g.c.pref.autoCard, set: (v) => {
@@ -30413,7 +31619,7 @@ function JobCard({ g, line }) {
             !k.trial.ok && (React.createElement("button", { className: "g-btn sm", onClick: () => {
                     g.modal(null);
                     g.goQuest(key);
-                } }, "Walk to the trial")))));
+                } }, "Auto-Path to the trial")))));
 }
 function JobPanel({ g }) {
     const c = g.c, j = c.job || 0, two = JOB_LINES[c.cls], fresh = !j, open = j > 0 && c.line !== 0 && c.line !== 1;
@@ -30570,6 +31776,8 @@ function PartyModal({ g }) {
                                 React.createElement("b", null,
                                     Math.round(st.f * 100),
                                     "%")))),
+                        React.createElement("div", { className: "g-btns" },
+                            React.createElement("button", { className: "g-btn sm", onClick: () => g.inspect({ id: st.m && st.m.id, h: x.h }) }, "Profile")),
                         !mine && (React.createElement("div", { className: "g-btns" },
                             st.on && (React.createElement("button", { className: "g-btn sm", disabled: !st.m.pos || st.m.away || st.m.zone === "rift", onClick: () => g.joinMate(st.m.id) }, "Teleport")),
                             lead && (React.createElement("button", { className: "g-btn sm", onClick: sure("l" + x.h, () => g.partyLead(x.h)) }, ask === "l" + x.h ? "Hand over?" : "Make leader")),
@@ -30707,6 +31915,187 @@ function PartyAsk({ g }) {
             React.createElement("button", { id: "pask-yes", className: "g-btn pri", onClick: () => g.partyAnswer(true) }, "Accept"),
             React.createElement("button", { id: "pask-no", className: "g-btn", onClick: () => g.partyAnswer(false) }, "Decline"))));
 }
+/* ---- chip over a tapped player, duel banner, profiles, the Job Master ---- */
+function MateChip({ g }) {
+    const q = useSignal(g.sig.chip);
+    useSignal(g.sig.ver);
+    const scr = useSignal(g.sig.screen), modal = useSignal(g.sig.modal), o = q && scr === "game" && !modal && g.who(q.id);
+    if (!o)
+        return null;
+    const P = g.c.party, m = q.bot ? null : o, inP = m && P && P.L.some((x) => x.h === m.hero), pr = g.profileOf({ id: o.id });
+    return (React.createElement("div", { className: "g-chip g-pan", id: "chip", role: "group", "aria-label": o.name },
+        React.createElement("p", null,
+            React.createElement("b", null, o.name),
+            " Lv ",
+            o.level,
+            " ",
+            pr && pr.job !== null && pr.job !== undefined ? lineName(o.cls, pr.line, pr.job, pr.br) : CLASSES[o.cls].name),
+        React.createElement("div", { className: "g-btns" },
+            React.createElement("button", { className: "g-btn sm", id: "chip-look", onClick: () => g.inspect({ id: o.id }) }, "Inspect"),
+            m && !inP && (React.createElement("button", { className: "g-btn sm", onClick: () => {
+                    g.partyInvite(m);
+                    g.sig.chip.set(null);
+                } }, "Party Invite")),
+            React.createElement("button", { className: "g-btn sm pri", id: "chip-duel", disabled: !!g.duel, onClick: () => g.duelAsk(o.id) }, "PvP Duel"),
+            React.createElement("button", { className: "g-btn sm", "aria-label": "Close", onClick: () => g.sig.chip.set(null) }, "\u2715"))));
+}
+function DuelUi({ g }) {
+    const D = useSignal(g.sig.duel), scr = useSignal(g.sig.screen), r = useRef({}), [, tick] = useState(0);
+    useEffect(() => {
+        if (!D || (D.phase !== "ask" && D.phase !== "asked"))
+            return undefined;
+        const i = setInterval(() => tick((n) => n + 1), 250);
+        return () => clearInterval(i);
+    }, [D && D.phase]);
+    useHud(g, () => {
+        const d = g.duel, q = r.current;
+        if (!d || !g.p)
+            return;
+        if (q.a)
+            q.a.style.transform = `scaleX(${clamp(g.p.hp / g.s.hp, 0, 1)})`;
+        if (q.b)
+            q.b.style.transform = `scaleX(${clamp(d.hp, 0, 1)})`;
+    });
+    if (!D || scr !== "game")
+        return null;
+    const left = Math.max(0, Math.ceil((DUEL_ASK - (Date.now() - D.at)) / 1000));
+    if (D.phase === "asked")
+        return (React.createElement("div", { className: "g-duel g-pan wait", role: "status" },
+            React.createElement("p", null,
+                "Waiting for ",
+                D.name,
+                "... ",
+                left,
+                "s")));
+    if (D.phase === "ask")
+        return (React.createElement("div", { className: "g-pask g-pan g-dask", id: "duel-ask", role: "alertdialog", "aria-label": "PvP Duel Request" },
+            React.createElement("p", null,
+                React.createElement("b", null, "PvP Duel Request"),
+                React.createElement("br", null),
+                D.name,
+                ", ",
+                lineName(D.cls, D.line, D.job, D.br),
+                ", Base Lv ",
+                D.level,
+                " / Job Lv ",
+                D.jl),
+            React.createElement("i", { className: "g-dtime" },
+                React.createElement("s", { style: { width: `${(left / 15) * 100}%` } })),
+            React.createElement("div", { className: "g-btns" },
+                React.createElement("button", { id: "duel-yes", className: "g-btn pri", onClick: () => g.duelAnswer(true) }, "Accept"),
+                React.createElement("button", { id: "duel-no", className: "g-btn", onClick: () => g.duelAnswer(false) },
+                    "Reject (",
+                    left,
+                    ")"))));
+    if (D.phase === "count")
+        return (React.createElement("div", { className: "g-dcount", key: Math.ceil(3 - D.t) },
+            React.createElement("b", null, Math.max(1, Math.ceil(3 - D.t))),
+            React.createElement("p", null,
+                "Duel with ",
+                D.name)));
+    return (React.createElement("div", { className: "g-duel g-pan", id: "duel-hud" },
+        React.createElement("div", { className: "g-drow" },
+            React.createElement("span", null, g.c.name),
+            React.createElement("div", { className: "g-bar" },
+                React.createElement("i", { ref: (e) => {
+                        r.current.a = e;
+                    } }))),
+        React.createElement("div", { className: "g-drow" },
+            React.createElement("span", null, D.name),
+            React.createElement("div", { className: "g-bar" },
+                React.createElement("i", { ref: (e) => {
+                        r.current.b = e;
+                    }, style: { background: "#e0813a" } }))),
+        D.phase === "over" ? (React.createElement("p", null,
+            React.createElement("b", null, { win: "Victory!", lose: "Defeated", draw: "Draw", left: "Duel called off" }[D.res]))) : (React.createElement("button", { className: "g-btn sm", onClick: () => g.duelQuit() }, "Forfeit"))));
+}
+/* Read-only. Tapping a piece of gear shows its card in place. */
+function ProfileModal({ g }) {
+    useSignal(g.sig.ver);
+    const o = g.profileOf(g.profQ), [sel, setSel] = useState(null), [, tick] = useState(0);
+    useEffect(() => {
+        const i = setInterval(() => tick((n) => n + 1), 1000);
+        return () => clearInterval(i);
+    }, []);
+    if (!o)
+        return (React.createElement(Win, { g: g, title: "Player", w: 560 },
+            React.createElement("p", { className: "g-note" }, "That player has left.")));
+    const eq = o.eq || [], it = eq.find((x) => x.slot === sel), wp = eq.find((x) => x.slot === "weapon"), aura = o.level >= AURA_LV, job = o.job === null || o.job === undefined ? CLASSES[o.cls].name : lineName(o.cls, o.line, o.job, o.br), icon = o.job ? JOB_LINES[o.cls][o.line === 1 ? 1 : 0].icon : "novice", near = o.id && g.who(o.id), inP = g.c.party && g.c.party.L.some((x) => x.h === o.h);
+    return (React.createElement(Win, { g: g, title: o.me ? "Your profile" : "Player Profile", w: 720 },
+        React.createElement("div", { className: "g-prof", id: "profile" },
+            React.createElement("div", { className: "g-pface" },
+                React.createElement("div", { className: "g-paura" + (aura ? " on" : "") },
+                    React.createElement(Hero, { cls: o.cls, pose: 0, weapon: wp && wp.rar >= 2 ? RARITY[wp.rar].color : null })),
+                aura && (React.createElement("span", { className: "g-tag", id: "prof-aura" },
+                    "Lv ",
+                    o.level,
+                    " aura"))),
+            React.createElement("div", null,
+                React.createElement("h3", { className: "g-h" }, o.name),
+                React.createElement("p", null,
+                    React.createElement(JobIcon, { n: icon }),
+                    React.createElement("b", null, job),
+                    ", ",
+                    CLASSES[o.cls].name),
+                React.createElement("p", null,
+                    "Base Lv ",
+                    React.createElement("b", null, o.level),
+                    " / Job Lv ",
+                    React.createElement("b", null, o.jl === null || o.jl === undefined ? "?" : o.jl)),
+                o.st && (React.createElement("div", { className: "g-stats", id: "prof-stats", style: { marginTop: 8 } }, STAT_PUB.map((k, i) => (React.createElement("div", { key: k },
+                    React.createElement("span", null, k),
+                    React.createElement("b", null, fmt(o.st[i]))))))),
+                o.off && React.createElement("p", { className: "g-mut" }, "Offline. Showing what was last seen."),
+                o.peek && (React.createElement("p", { className: "g-mut", id: "prof-gm" }, "Hidden from other players. You see it as GM.")))),
+        React.createElement("h3", { className: "g-h", style: { marginTop: 13 } }, "Equipment"),
+        o.hid ? (React.createElement("div", { className: "g-peq", id: "prof-hidden" }, SLOTS.map((s) => (React.createElement("div", { key: s, className: "g-li" },
+            React.createElement("div", null,
+                React.createElement("h4", null, SLOT_NAME[s]),
+                React.createElement("p", { className: "g-mut" }, "Equipment Hidden"))))))) : o.wait ? (React.createElement("p", { className: "g-note" }, "Asking for their details...")) : (React.createElement("div", { className: "g-peq", id: "prof-eq" }, SLOTS.map((s) => {
+            const x = eq.find((q) => q.slot === s);
+            return x ? (React.createElement("button", { key: s, className: "g-li" + (sel === s ? " on" : ""), "aria-pressed": sel === s, onClick: () => setSel(sel === s ? null : s) },
+                React.createElement("span", { className: `g-it r${x.rar}` + (x.broken ? " brk" : "") },
+                    React.createElement("img", { src: itemIcon(x), alt: "" }),
+                    x.up > 0 && React.createElement("b", null,
+                        "+",
+                        x.up)),
+                React.createElement("div", null,
+                    React.createElement("small", null, SLOT_NAME[s]),
+                    React.createElement("h4", { style: { color: inkOf(rarOf(x).color) } },
+                        x.up > 0 ? `+${x.up} ` : "",
+                        x.name,
+                        " [",
+                        sockets(x),
+                        "]"),
+                    x.cards && React.createElement("p", { className: "g-mut" }, x.cards.map(cardName).join(", ")),
+                    x.broken && React.createElement("b", { className: "g-brk" }, "BROKEN")))) : (React.createElement("div", { key: s, className: "g-li" },
+                React.createElement("div", null,
+                    React.createElement("small", null, SLOT_NAME[s]),
+                    React.createElement("p", { className: "g-mut" }, "Empty"))));
+        }))),
+        it && !o.hid && (React.createElement("div", { className: "g-pan", id: "prof-item", style: { marginTop: 9 } },
+            React.createElement(ItemCard, { it: it, c: g.c, compare: false }))),
+        o.me ? (React.createElement("div", { style: { marginTop: 12 } },
+            React.createElement(ShowEq, { g: g }))) : (React.createElement("div", { className: "g-btns", style: { marginTop: 13 } },
+            React.createElement("button", { id: "prof-duel", className: "g-btn pri", disabled: !near || !!g.duel, onClick: () => g.duelAsk(o.id) }, "PvP Duel"),
+            !o.bot && !inP && (React.createElement("button", { className: "g-btn", disabled: !near, onClick: () => g.partyInvite(near) }, "Party Invite"))))));
+}
+const PrefToggle = ({ g, k, id, label, sub, say }) => (React.createElement(Toggle, { id: id, on: g.c.pref[k] !== false, set: (v) => {
+        const c = g.c;
+        c.pref = { ...c.pref, [k]: v };
+        g.snd.play("click");
+        g.changed();
+        g.persist(true);
+        if (say)
+            say(v);
+    }, label: label, sub: sub }));
+const ShowEq = ({ g }) => (React.createElement(PrefToggle, { g: g, k: "showEq", id: "show-eq", label: "Show Equipment to Others", sub: "Off: others see your name, class and levels, but not your gear or stats. The GM still can" }));
+const JobsModal = ({ g }) => {
+    useSignal(g.sig.ver);
+    return (React.createElement(Win, { g: g, title: "Job Master Edda", w: 680 },
+        React.createElement("p", { className: "g-mut" }, "Bring me Base Lv, Job Lv and a finished trial, and I will do the rest."),
+        React.createElement(JobPanel, { g: g })));
+};
 /* ---- World Map and Kafra Warp, bounty boards, dungeons ---- */
 const lvWord = (c, a, b) => c.level < a
     ? ["g-dn", `Recommended from Base Lv ${a}`]
@@ -31256,8 +32645,11 @@ function CharModal({ g, setTip }) {
                                 setSel(null);
                             } }, "Unequip")))) : (React.createElement("div", { className: "g-btns", style: { marginTop: 12 } },
                     React.createElement("button", { className: "g-btn", onClick: () => g.modal("bag") }, "Open bag"),
-                    React.createElement("button", { className: "g-btn", onClick: () => g.equipBest() }, "Equip best gear"))),
-                React.createElement(JobPanel, { g: g })),
+                    React.createElement("button", { className: "g-btn", onClick: () => g.equipBest() }, "Equip best gear"),
+                    React.createElement("button", { className: "g-btn", onClick: () => g.inspect(null) }, "View profile"))),
+                React.createElement(JobPanel, { g: g }),
+                React.createElement("div", { style: { marginTop: 12 } },
+                    React.createElement(ShowEq, { g: g }))),
             React.createElement("div", null,
                 React.createElement("h3", { className: "g-h" },
                     "Attributes",
@@ -31462,113 +32854,6 @@ function PlayersModal({ g }) {
                 React.createElement("button", { className: "g-btn", onClick: copy }, "Invite a friend")))));
 }
 /* ---- town ---- */
-/* What one refine would do, how likely it is, and what the last one did. */
-function RefinePanel({ g, it, say }) {
-    const c = g.c, [cat, setCat] = useState(""), [sure, setSure] = useState(false), up = it.up || 0, wl = weaponLv(it), safe = refineSafe(it), nx = up < MAX_UP ? { ...it, up: up + 1 } : null, risky = up >= safe, use = risky ? cat : "", o = refineOdds(it, use), cost = refineCost(it, use), pc = (v) => Math.round(v * 100) + "%";
-    useEffect(() => {
-        setSure(false);
-    }, [it.id, up, cat]);
-    const go = () => {
-        if (o.brk > 0 && !sure) {
-            setSure(true);
-            return;
-        }
-        setSure(false);
-        say(g.refine(it.id, use));
-    };
-    return (React.createElement("div", null,
-        React.createElement("h3", { className: "g-h" }, "Refine"),
-        React.createElement("p", { className: "g-mut" },
-            wl ? `Weapon Lv. ${wl}` : "Armor rule",
-            ". Safe up to +",
-            safe,
-            ", highest +",
-            MAX_UP,
-            "."),
-        nx ? (React.createElement(React.Fragment, null,
-            React.createElement("p", null, Object.keys(baseStats(it))
-                .map((k) => `${STAT_NAME[k]} ${statText(k, baseStats(it)[k])} to ${statText(k, baseStats(nx)[k])}`)
-                .join(", ")),
-            React.createElement("div", { className: "g-odds" }, [
-                ["ok", "Success", o.ok],
-                ["none", "No change", o.none],
-                ["down", "Drops to +" + Math.max(0, up - 1), o.down],
-                ["brk", "Breaks", o.brk],
-            ]
-                .filter((x) => x[0] === "ok" || (risky && (x[2] > 0 || x[0] === "brk")))
-                .map(([k, t, v]) => (React.createElement("div", { key: k, className: k },
-                React.createElement("b", null, pc(v)),
-                React.createElement("small", null, t))))),
-            risky && (React.createElement("div", { style: { margin: "8px 0" } },
-                React.createElement(Seg, { label: "Catalyst", v: cat, set: setCat, opts: [
-                        ["", "No catalyst"],
-                        ["enriched", "Enriched", `+10% success (${c.mats.enriched})`],
-                        ["hd", "HD", `Can't break (${c.mats.hd})`],
-                    ] }))),
-            React.createElement("div", { className: "g-btns", style: { alignItems: "center", marginTop: 7 } },
-                React.createElement("button", { className: "g-btn " + (sure ? "bad" : "pri"), onClick: go }, sure ? `${pc(o.brk)} chance to break. Refine anyway` : `Refine to +${up + 1}`),
-                sure && (React.createElement("button", { className: "g-btn sm", onClick: () => setSure(false) }, "Cancel")),
-                sure && React.createElement("span", { className: "g-mut" }, "Broken gear can be repaired."),
-                React.createElement(Cost, { cost: cost, c: c })))) : (React.createElement("p", { className: "g-mut" }, "This is as good as Brannoc can make it."))));
-}
-function SmithModal({ g, setTip }) {
-    void setTip;
-    const [tab, setTab] = useState("refine"), c = g.c, all = [...SLOTS.map((s) => c.gear[s]).filter(Boolean), ...c.bag], [sel, setSel] = useState(all[0] && all[0].id), [res, setRes] = useState(null), it = g.findItem(sel) || all[0], rf = it && reforgeCost(it), pickIt = (id) => {
-        setSel(id);
-        setRes(null);
-    }, say = (r) => {
-        if (r)
-            setRes({ ...r, n: uid() });
-    }, T0 = res &&
-        {
-            ok: ["ok", `Success! ${res.name} is now +${res.to}.`],
-            none: ["", `The refine failed. ${res.name} stays at +${res.from}.`],
-            down: ["no", `The refine failed. ${res.name} dropped to +${res.to}.`],
-            brk: ["no", `${res.name} +${res.from} broke. You can repair it below.`],
-        }[res.what];
-    const tabs = (React.createElement("div", { className: "g-tabs", role: "tablist" }, [
-        ["refine", "Refine and repair"],
-        ["transfer", "Transfer refine"],
-        ["salvage", "Salvage"],
-    ].map(([k, t]) => (React.createElement("button", { key: k, role: "tab", "aria-selected": tab === k, className: tab === k ? "on" : "", onClick: () => setTab(k) }, t)))));
-    if (tab !== "refine")
-        return (React.createElement(Win, { key: tab, g: g, title: "Brannoc's forge", w: 900, tabs: tabs, extra: React.createElement(Wallet, { c: c, mats: false }) }, tab === "transfer" ? React.createElement(TransferPanel, { g: g }) : React.createElement(SalvagePanel, { g: g })));
-    return (React.createElement(Win, { key: "refine", g: g, title: "Brannoc's forge", w: 900, tabs: tabs, extra: React.createElement(Wallet, { c: c, mats: false }) },
-        React.createElement("div", { className: "g-mats" },
-            React.createElement(Wallet, { c: c, mats: MATS }),
-            React.createElement("button", { className: "g-btn sm", disabled: c.mats.ore < SMELT, onClick: () => g.smelt("oridecon") },
-                SMELT,
-                " ore to Oridecon"),
-            React.createElement("button", { className: "g-btn sm", disabled: c.mats.ore < SMELT, onClick: () => g.smelt("elunium") },
-                SMELT,
-                " ore to Elunium")),
-        React.createElement("div", { className: "g-cols" },
-            React.createElement("div", null,
-                React.createElement("h3", { className: "g-h" }, "Equipped"),
-                React.createElement("div", { className: "g-grid" }, SLOTS.map((s) => c.gear[s] && React.createElement(ItemBtn, { key: s, it: c.gear[s], on: it && it.id === c.gear[s].id, onClick: () => pickIt(c.gear[s].id) }))),
-                React.createElement("h3", { className: "g-h", style: { marginTop: 13 } }, "In your bag"),
-                c.bag.length ? (React.createElement("div", { className: "g-grid" }, [...c.bag]
-                    .sort((a, b) => b.rar - a.rar || b.ilvl - a.ilvl)
-                    .map((x) => (React.createElement(ItemBtn, { key: x.id, it: x, on: it && it.id === x.id, onClick: () => pickIt(x.id) }))))) : (React.createElement("p", { className: "g-mut" }, "Nothing in here yet."))),
-            React.createElement("div", { style: { display: "grid", gap: 10, alignContent: "start" } },
-                T0 && (React.createElement("div", { key: res.n, className: "g-note g-res " + T0[0], role: "status" },
-                    React.createElement("b", null, T0[1]))),
-                it ? (React.createElement("div", { className: "g-pan" },
-                    React.createElement(ItemCard, { it: it, c: c, compare: false }),
-                    React.createElement("div", { style: { padding: "0 14px 14px", display: "grid", gap: 12 } },
-                        React.createElement("div", { className: "g-btns" },
-                            React.createElement(LockBtn, { g: g, it: it })),
-                        it.broken ? React.createElement(RepairPanel, { key: it.id, g: g, it: it }) : React.createElement(RefinePanel, { key: it.id, g: g, it: it, say: say }),
-                        !it.broken && it.aff.length > 0 && (React.createElement("div", null,
-                            React.createElement("h3", { className: "g-h" }, "Reforge a property"),
-                            React.createElement("div", { className: "g-btns" }, it.aff.map((a, i) => (React.createElement("button", { key: i, className: "g-btn sm", onClick: () => g.reforge(it.id, i) },
-                                STAT_NAME[a.k],
-                                " +",
-                                statText(a.k, affVal(it, a)))))),
-                            React.createElement("p", { className: "g-mut", style: { marginTop: 6, display: "flex", gap: 8, flexWrap: "wrap" } },
-                                "Each reroll costs ",
-                                React.createElement(Cost, { cost: rf, c: c }))))))) : (React.createElement("div", { className: "g-note" }, "Bring Brannoc some gear."))))));
-}
 function ShopModal({ g, setTip }) {
     const c = g.c, better = new Set(c.bag.filter((x) => betterThanWorn(c, x)).map((x) => x.id)), junk = c.bag.filter((x) => x.rar <= 1 && !x.locked && !x.cards && !x.broken && !better.has(x.id));
     useEffect(() => {
@@ -32158,6 +33443,8 @@ const MODALS = {
     pchat: PartyChatModal,
     eden: EdenModal,
     dungeons: DungeonModal,
+    profile: ProfileModal,
+    jobs: JobsModal,
 };
 function Modals({ g, setTip }) {
     const m = useSignal(g.sig.modal), ver = useSignal(g.sig.ver);
@@ -32252,6 +33539,8 @@ function Gloamreach() {
         React.createElement(InvitePrompt, { g: g }),
         React.createElement(PartyAsk, { g: g }),
         React.createElement(OfferAsk, { g: g }),
+        React.createElement(MateChip, { g: g }),
+        React.createElement(DuelUi, { g: g }),
         React.createElement(Toasts, { g: g }),
         React.createElement(Tip, { tip: tip, g: g }),
         React.createElement(CardNews, { g: g }),
