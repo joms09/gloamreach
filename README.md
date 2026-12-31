@@ -1,1 +1,50 @@
-# gloamreach
+# Gloamreach
+
+A dark-fantasy action MMORPG that runs in the browser. Up to 16 players share one world, on a Mac or an iPhone, with nothing to install.
+
+**Play:** https://joms09.github.io/gloamreach/
+
+## What is in here
+
+| Path | What it is |
+| --- | --- |
+| `index.html` | The whole game, ready to serve. GitHub Pages publishes this file. |
+| `Gloamreach.jsx` | The same game as one readable React component. |
+| `server/` | The relay: a small WebSocket server that passes movement and combat between players. |
+
+## How multiplayer works
+
+Two connections share the work.
+
+- **Supabase Realtime** handles who is online, chat and announcements (channel `mmorpg_world_shard_1`, Broadcast and Presence).
+- **The relay** (`server/relay.js`, on Render) handles movement and combat, 8 packets a second per player.
+
+Supabase counts a message once when it is sent and once more for each player who receives it. Ten players at 8 Hz come to about 800 a second, and the Free plan allows 100. So Supabase only carries movement when a player cannot reach the relay, and then at a reduced rate that stays under the limit.
+
+Each player's device decides where its own hero is and whether it was hit. Enemies are run by one nearby player at a time and handed over when that player leaves. There is no server-side cheat protection, so share the link with people you trust.
+
+Rifts are solo. When nobody else is online, simulated players fill the town.
+
+## Settings
+
+Three constants at the top of `index.html` and `Gloamreach.jsx`:
+
+| Constant | Meaning |
+| --- | --- |
+| `DEFAULT_SUPABASE_CONFIG` | Project URL and publishable key. The key is public by design. Never put a secret key here. |
+| `DEFAULT_SAVE_SLOT` | `"auto"` gives every player a private save of their own. |
+| `DEFAULT_RELAY_URL` | Address of the relay. Empty means Supabase alone. |
+
+The database setup SQL is in the comment at the top of `Gloamreach.jsx`.
+
+## Running the relay
+
+```
+cd server
+npm install
+npm start
+```
+
+It listens on `PORT` (10000 by default) and only accepts game pages from `ALLOWED_ORIGINS` (default `https://joms09.github.io`) and localhost. Opening its address in a browser shows how many players are connected and how much data it has sent since it started.
+
+On Render's free plan the relay sleeps after 15 minutes without players and takes about a minute to wake. The game pokes it from the title screen and uses Supabase until it answers.
