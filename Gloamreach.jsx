@@ -258,15 +258,18 @@ const REDUCED_MOTION =
 
 /* ============================ 2. GAME DATA ================================= */
 
-const MAX_LEVEL = 60;
+const MAX_LEVEL = 100;
 const ZONES = {
   hub: { name: "Lanternrest Sanctuary", sub: "Safe haven", color: "#ffcf87", min: 1, max: 1 },
-  woods: { name: "Whispering Woods", sub: "The trees remember", color: "#7fe3b4", min: 1, max: 10, ang: Math.PI * 0.8 },
-  ash: { name: "The Ashlands", sub: "Where the sky burned down", color: "#ff8b52", min: 9, max: 20, ang: Math.PI * 0.14 },
-  cavern: { name: "Crystal Caverns", sub: "Light without a sun", color: "#9d8bff", min: 18, max: 60, soft: 30, ang: -Math.PI * 0.5 },
+  fields: { name: "Starter Fields", sub: "Where every road begins", color: "#a8d86a", min: 1, max: 15, ang: Math.PI * 0.35 },
+  woods: { name: "Whispering Woods", sub: "The trees remember", color: "#7fe3b4", min: 16, max: 32, ang: Math.PI * 0.8 },
+  cavern: { name: "Sunken Catacombs", sub: "Light without a sun", color: "#9d8bff", min: 33, max: 50, ang: -Math.PI * 0.5 },
+  ash: { name: "Ashfall Ridge", sub: "Where the sky burned down", color: "#ff8b52", min: 51, max: 68, ang: Math.PI * 0.066 },
+  frost: { name: "Frostspire Peaks", sub: "Breath turns to glass", color: "#9adcff", min: 69, max: 85, ang: -Math.PI * 0.85 },
+  obsid: { name: "Obsidian Sanctum", sub: "The last door", color: "#c08aff", min: 86, max: 100, ang: -Math.PI * 0.195 },
   rift: { name: "Mythic Rift", sub: "Hold the line", color: "#e07bff", min: 1, max: 99 },
 };
-const ZONE_KEYS = ["woods", "ash", "cavern"];
+const ZONE_KEYS = ["fields", "woods", "cavern", "ash", "frost", "obsid"];
 
 const RARITY = [
   { name: "Common", color: "#d8d4cc", glow: "#b9b4aa", aff: 0, mul: 1.0, w: 54 },
@@ -341,9 +344,9 @@ const CLASS_KEYS = Object.keys(CLASSES);
 /* ---- Jobs. Each class climbs four tiers. Novice is the game's original strength, so no hero gets weaker.
    JOB_BASE multiplies the class's own attributes, not gear or spent points. skills: [ability, "pow" or "cd", amount];
    bonuses from earlier tiers are kept. ---- */
-const JOB_TIER = ["Novice", "1st Job", "2nd Job", "3rd Job"],
-  JOB_LEVEL = [1, 10, 30, 50],
-  JOB_BASE = [1, 1.04, 1.08, 1.12];
+const JOB_TIER = ["Novice", "1st Job", "2nd Job", "Transcendent", "3rd Job"],
+  JOB_LEVEL = [1, 10, 40, 70, 90],
+  JOB_BASE = [1, 1.04, 1.08, 1.12, 1.16];
 const JOBS = {
   bladeweaver: [
     { skills: [] },
@@ -357,6 +360,12 @@ const JOBS = {
       skills: [
         ["crescent", "pow", 0.15],
         ["leap", "cd", 0.15],
+      ],
+    },
+    {
+      skills: [
+        ["twinfang", "pow", 0.1],
+        ["crescent", "cd", 0.1],
       ],
     },
     {
@@ -382,6 +391,12 @@ const JOBS = {
     },
     {
       skills: [
+        ["bolt", "pow", 0.1],
+        ["meteor", "cd", 0.1],
+      ],
+    },
+    {
+      skills: [
         ["meteor", "pow", 0.2],
         ["cataclysm", "cd", 0.15],
       ],
@@ -403,26 +418,80 @@ const JOBS = {
     },
     {
       skills: [
+        ["knives", "pow", 0.1],
+        ["fan", "cd", 0.1],
+      ],
+    },
+    {
+      skills: [
         ["thousand", "pow", 0.2],
         ["vanish", "cd", 0.15],
       ],
     },
   ],
 };
-/* Two job lines per class, chosen at the 1st job. They share the class's six abilities and bonuses; each line has its own job skills (13-skills.js). */
+/* Two job lines per class, chosen at the 1st job. Each splits into branches at the 2nd job: [2nd, Transcendent, 3rd, bonus per tier].
+   Branches of a line share its job skills (13-skills.js); the title and the bonus are their own. */
 const JOB_LINES = {
   bladeweaver: [
-    { icon: "sword", names: ["Novice", "Swordsman", "Knight", "Rune Knight"] },
-    { icon: "hammer", names: ["Novice", "Merchant", "Blacksmith", "Mechanic"] },
+    {
+      icon: "sword",
+      first: "Swordsman",
+      br: [
+        ["Knight", "Lord Knight", "Rune Knight", { dmg: 1.5 }],
+        ["Crusader", "Paladin", "Royal Guard", { hp: 2, armorPct: 2 }],
+      ],
+    },
+    {
+      icon: "hammer",
+      first: "Merchant",
+      br: [
+        ["Blacksmith", "Mastersmith", "Mechanic", { wdPct: 1 }],
+        ["Alchemist", "Biochemist", "Geneticist", { hp: 1, gold: 5 }],
+      ],
+    },
   ],
   pyromancer: [
-    { icon: "staff", names: ["Novice", "Mage", "Wizard", "Warlock"] },
-    { icon: "cross", names: ["Novice", "Acolyte", "Priest", "Arch Bishop"] },
+    {
+      icon: "staff",
+      first: "Mage",
+      br: [
+        ["Wizard", "High Wizard", "Warlock", { dmg: 1.5 }],
+        ["Sage", "Scholar", "Sorcerer", { haste: 1.5 }],
+      ],
+    },
+    {
+      icon: "cross",
+      first: "Acolyte",
+      br: [
+        ["Priest", "High Priest", "Arch Bishop", { regenPct: 10, hp: 1 }],
+        ["Monk", "Champion", "Sura", { dmg: 1, crit: 0.5 }],
+      ],
+    },
   ],
   shadowstalker: [
-    { icon: "dagger", names: ["Novice", "Thief", "Assassin", "Guillotine Cross"] },
-    { icon: "bow", names: ["Novice", "Archer", "Hunter", "Ranger"] },
+    {
+      icon: "dagger",
+      first: "Thief",
+      br: [
+        ["Assassin", "Assassin Cross", "Guillotine Cross", { crit: 1 }],
+        ["Rogue", "Stalker", "Shadow Chaser", { gold: 5, speed: 1 }],
+      ],
+    },
+    {
+      icon: "bow",
+      first: "Archer",
+      br: [
+        ["Hunter", "Sniper", "Ranger", { critDmg: 4 }],
+        ["Bard", "Minstrel", "Maestro", { haste: 1.5 }],
+        ["Dancer", "Gypsy", "Wanderer", { crit: 0.5, speed: 1 }],
+      ],
+    },
   ],
+};
+const lineName = (cls, line, tier, b = 0) => {
+  const L = JOB_LINES[cls][line === 1 ? 1 : 0];
+  return !tier ? "Novice" : tier === 1 ? L.first : (L.br[b] || L.br[0])[tier - 2];
 };
 
 /* ---- Abilities. aim: dir = skillshot, point = ground target, self = around you ---- */
@@ -1012,13 +1081,71 @@ const ZONE_BOSS = { woods: "thornwyrm", ash: "cinderwyrm", cavern: "prismwyrm" }
 /* ---- Quests ---- */
 const STORY = [
   {
+    id: "f1",
+    kind: "kill",
+    zone: "fields",
+    target: "puff",
+    need: 5,
+    title: "Damp Business",
+    text: "Dewpuffs are rolling through the lantern wheat. Follow the south-east road and pop a few.",
+    xp: 1.0,
+    gold: 40,
+  },
+  {
+    id: "f2",
+    kind: "collect",
+    zone: "fields",
+    target: "herb",
+    need: 3,
+    title: "A Pocket of Petals",
+    text: "Sefa brews potions from moonpetal. Pick some in the Starter Fields.",
+    xp: 1.0,
+    gold: 50,
+    item: 1,
+  },
+  {
+    id: "f3",
+    kind: "kill",
+    zone: "fields",
+    target: "beetle",
+    need: 6,
+    title: "Brass in the Barley",
+    text: "Brassbacks are chewing through the fences.",
+    xp: 1.2,
+    gold: 70,
+    item: 1,
+  },
+  {
+    id: "s3",
+    kind: "craft",
+    zone: "hub",
+    target: "upgrade",
+    need: 1,
+    title: "A Better Edge",
+    text: "Take a weapon to Brannoc the blacksmith and have him refine it. He needs one Oridecon; Sefa sells more.",
+    xp: 0.8,
+    gold: 120,
+  },
+  {
+    id: "f4",
+    kind: "boss",
+    zone: "fields",
+    target: "dewqueen",
+    need: 1,
+    title: "The Dew Queen",
+    text: "Mirabel holds court at the far end of the fields. Bring her down, or bring friends.",
+    xp: 1.8,
+    gold: 300,
+    item: 2,
+  },
+  {
     id: "s1",
     kind: "kill",
     zone: "woods",
     target: "wolf",
     need: 6,
     title: "Teeth in the Gloam",
-    text: "Gloomwolves are taking travellers off the west road. Thin the pack.",
+    text: "Gloomwolves are taking travellers off the woods road. Thin the pack.",
     xp: 1.0,
     gold: 60,
   },
@@ -1033,17 +1160,6 @@ const STORY = [
     xp: 1.0,
     gold: 80,
     item: 1,
-  },
-  {
-    id: "s3",
-    kind: "craft",
-    zone: "hub",
-    target: "upgrade",
-    need: 1,
-    title: "A Better Edge",
-    text: "Take a weapon to Brannoc the blacksmith and have him refine it. He needs one Oridecon; Sefa sells more.",
-    xp: 0.8,
-    gold: 120,
   },
   {
     id: "s4",
@@ -1094,53 +1210,6 @@ const STORY = [
     item: 3,
   },
   {
-    id: "s8",
-    kind: "kill",
-    zone: "ash",
-    target: "ghoul",
-    need: 12,
-    title: "Cinders and Bone",
-    text: "The road east runs into the Ashlands. Burn-dead walk it at all hours.",
-    xp: 1.2,
-    gold: 420,
-  },
-  {
-    id: "s9",
-    kind: "collect",
-    zone: "ash",
-    target: "ore",
-    need: 6,
-    title: "Gloamsteel",
-    text: "Brannoc needs ore from the Ashlands to keep his forge honest.",
-    xp: 1.1,
-    gold: 460,
-    item: 2,
-  },
-  {
-    id: "s10",
-    kind: "kill",
-    zone: "ash",
-    target: "brute",
-    need: 6,
-    title: "Slag Giants",
-    text: "Magma Brutes are blocking the obsidian road. Bring them down.",
-    xp: 1.4,
-    gold: 620,
-    item: 3,
-  },
-  {
-    id: "s11",
-    kind: "boss",
-    zone: "ash",
-    target: "cinderwyrm",
-    need: 1,
-    title: "The Cinderwyrm",
-    text: "Ignathar is why the sky burned. End it.",
-    xp: 2.0,
-    gold: 1100,
-    item: 3,
-  },
-  {
     id: "s12",
     kind: "kill",
     zone: "cavern",
@@ -1170,12 +1239,119 @@ const STORY = [
     target: "prismwyrm",
     need: 1,
     title: "The Prism Leviathan",
-    text: "Ilmaxis is the last of the three wyrms. After it, only the rifts remain.",
+    text: "Ilmaxis sleeps where the light comes from. Wake it, and end it.",
     xp: 2.2,
     gold: 2400,
     item: 4,
   },
+  {
+    id: "s8",
+    kind: "kill",
+    zone: "ash",
+    target: "ghoul",
+    need: 12,
+    title: "Cinders and Bone",
+    text: "The road east climbs to Ashfall Ridge. Burn-dead walk it at all hours.",
+    xp: 1.2,
+    gold: 420,
+  },
+  {
+    id: "s9",
+    kind: "collect",
+    zone: "ash",
+    target: "ore",
+    need: 6,
+    title: "Gloamsteel",
+    text: "Brannoc needs ore from Ashfall Ridge to keep his forge honest.",
+    xp: 1.1,
+    gold: 460,
+    item: 2,
+  },
+  {
+    id: "s10",
+    kind: "kill",
+    zone: "ash",
+    target: "brute",
+    need: 6,
+    title: "Slag Giants",
+    text: "Magma Brutes are blocking the obsidian road. Bring them down.",
+    xp: 1.4,
+    gold: 620,
+    item: 3,
+  },
+  {
+    id: "s11",
+    kind: "boss",
+    zone: "ash",
+    target: "cinderwyrm",
+    need: 1,
+    title: "The Cinderwyrm",
+    text: "Ignathar is why the sky burned. End it.",
+    xp: 2.0,
+    gold: 1100,
+    item: 3,
+  },
+  {
+    id: "n1",
+    kind: "kill",
+    zone: "frost",
+    target: "rimewolf",
+    need: 14,
+    title: "Teeth of Winter",
+    text: "Rimefangs hunt the pass to Frostspire.",
+    xp: 1.3,
+    gold: 3200,
+  },
+  {
+    id: "n2",
+    kind: "kill",
+    zone: "frost",
+    target: "icegolem",
+    need: 8,
+    title: "The Ice Walks",
+    text: "Glacier Golems are closing the road. Open it.",
+    xp: 1.4,
+    gold: 3800,
+    item: 3,
+  },
+  {
+    id: "n3",
+    kind: "boss",
+    zone: "frost",
+    target: "frostwyrm",
+    need: 1,
+    title: "The Frostwyrm",
+    text: "Skadrith sleeps under the highest spire. It should not wake.",
+    xp: 2.2,
+    gold: 5200,
+    item: 4,
+  },
+  {
+    id: "n4",
+    kind: "kill",
+    zone: "obsid",
+    target: "knight",
+    need: 16,
+    title: "An Army of Glass",
+    text: "Obsidian Knights still guard a throne nobody sits on.",
+    xp: 1.4,
+    gold: 6000,
+  },
+  {
+    id: "n5",
+    kind: "boss",
+    zone: "obsid",
+    target: "obsidking",
+    need: 1,
+    title: "The Obsidian Sovereign",
+    text: "Morvath is the last door. Close it behind you.",
+    xp: 2.4,
+    gold: 9000,
+    item: 4,
+  },
 ];
+/* The order of the story before the world grew, so an old save finds its place. */
+const STORY_OLD = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14"];
 
 /* ---- Simulated players ---- */
 const BOT_NAMES = [
@@ -1239,7 +1415,7 @@ const TITLES = ["the Undying", "Riftwalker", "the Patient", "Wyrmsbane", "of the
 const CHAT = {
   idle: [
     "anyone else's lanterns flickering near the portal",
-    "how do i get to caverns, i keep ending up in lava",
+    "how do i get to the catacombs, i keep ending up in lava",
     "north gate",
     "rip my repair bill",
     "brb dinner",
@@ -1247,7 +1423,7 @@ const CHAT = {
     "first legendary after 60 hours lets gooo",
     "did they nerf leap or am i just bad",
     "both",
-    "sunset in the ashlands is unreal",
+    "sunset on ashfall is unreal",
     "who left the wyrm at 3% and walked away",
     "is haste better than crit for pyro",
     "crit until 40 then haste",
@@ -1291,7 +1467,7 @@ const CHAT = {
   loot: ["omg {p}", "jealous", "gz on the drop", "link it", "of course {p} gets it", "that is a build"],
   hello: ["hey {p}", "o/", "hi!", "yo {p}", "hey hey"],
   thanks: ["np", "anytime", "np {p}"],
-  where: ["woods are southwest, ashlands southeast, caverns north", "check the map, M"],
+  where: ["fields southeast, woods southwest, catacombs north, ridge east, peaks west, sanctum northeast", "check the map, M"],
   generic: ["haha", "true", "lol", "same", "big if true", "agreed", "hmm maybe", "ask in guild", "this"],
   death: ["rip", "F", "ouch {p}", "walk it off", "it happens"],
   rift: ["nice, +{n} timed", "gz on the +{n}", "+{n} already?"],
@@ -1316,6 +1492,430 @@ const RIFT_NAMES = [
   "Spire of Splinters",
   "The Hollow Court",
 ];
+
+/* ---- The wider Reach: six zones from Lv 1 to 100, their monsters, MVPs, dungeons, chests and rewards ---- */
+/* New monsters go after the old ones, because the network names a monster by its place in this list. df: share of damage shrugged off. */
+Object.assign(ENEMIES, {
+  puff: {
+    name: "Dewpuff",
+    plural: "Dewpuffs",
+    zone: "fields",
+    hp: 0.6,
+    dmg: 0.7,
+    spd: 92,
+    r: 16,
+    h: 34,
+    range: 70,
+    cd: 2.6,
+    atk: "claw",
+    blood: "#8fd0ff",
+    el: "water",
+  },
+  hare: {
+    name: "Meadow Hare",
+    plural: "Meadow Hares",
+    zone: "fields",
+    hp: 0.7,
+    dmg: 0.8,
+    spd: 176,
+    r: 15,
+    h: 38,
+    range: 180,
+    cd: 2.6,
+    atk: "pounce",
+    blood: "#d9a06a",
+    el: "neutral",
+  },
+  beetle: {
+    name: "Brassback",
+    plural: "Brassbacks",
+    zone: "fields",
+    hp: 1.1,
+    dmg: 0.9,
+    spd: 84,
+    r: 18,
+    h: 34,
+    range: 130,
+    cd: 2.8,
+    atk: "lunge",
+    blood: "#c9964a",
+    el: "earth",
+    df: 0.06,
+  },
+  cap: {
+    name: "Tumblecap",
+    plural: "Tumblecaps",
+    zone: "fields",
+    hp: 0.8,
+    dmg: 0.85,
+    spd: 62,
+    r: 16,
+    h: 46,
+    range: 320,
+    cd: 2.7,
+    atk: "spit",
+    blood: "#d9705a",
+    el: "earth",
+  },
+  snowling: {
+    name: "Snowling",
+    plural: "Snowlings",
+    zone: "frost",
+    hp: 0.75,
+    dmg: 0.95,
+    spd: 96,
+    r: 16,
+    h: 50,
+    range: 350,
+    cd: 2.4,
+    atk: "spit",
+    blood: "#dff4ff",
+    el: "water",
+  },
+  rimewolf: {
+    name: "Rimefang",
+    plural: "Rimefangs",
+    zone: "frost",
+    hp: 1.0,
+    dmg: 1.05,
+    spd: 180,
+    r: 18,
+    h: 36,
+    range: 140,
+    cd: 2.1,
+    atk: "lunge",
+    blood: "#a8d8f0",
+    el: "water",
+  },
+  owl: {
+    name: "Hoarfrost Owl",
+    plural: "Hoarfrost Owls",
+    zone: "frost",
+    hp: 0.8,
+    dmg: 1.05,
+    spd: 132,
+    r: 16,
+    h: 66,
+    range: 230,
+    cd: 2.8,
+    atk: "nova",
+    blood: "#e8f4ff",
+    el: "wind",
+    float: true,
+  },
+  icegolem: {
+    name: "Glacier Golem",
+    plural: "Glacier Golems",
+    zone: "frost",
+    hp: 2.9,
+    dmg: 1.8,
+    spd: 56,
+    r: 33,
+    h: 90,
+    range: 150,
+    cd: 3.7,
+    atk: "quake",
+    blood: "#c8ecff",
+    el: "water",
+    df: 0.1,
+  },
+  hound: {
+    name: "Cinderless Hound",
+    plural: "Cinderless Hounds",
+    zone: "obsid",
+    hp: 1.0,
+    dmg: 1.05,
+    spd: 190,
+    r: 18,
+    h: 36,
+    range: 200,
+    cd: 2.2,
+    atk: "pounce",
+    blood: "#ff5a6a",
+    el: "shadow",
+  },
+  knight: {
+    name: "Obsidian Knight",
+    plural: "Obsidian Knights",
+    zone: "obsid",
+    hp: 1.4,
+    dmg: 1.2,
+    spd: 104,
+    r: 19,
+    h: 72,
+    range: 92,
+    cd: 2.2,
+    atk: "claw",
+    blood: "#8a5cff",
+    el: "shadow",
+    df: 0.1,
+  },
+  seer: {
+    name: "Hollow Seer",
+    plural: "Hollow Seers",
+    zone: "obsid",
+    hp: 0.9,
+    dmg: 1.2,
+    spd: 150,
+    r: 16,
+    h: 62,
+    range: 420,
+    cd: 3.0,
+    atk: "beam",
+    blood: "#ff6ab0",
+    el: "ghost",
+    float: true,
+  },
+  colossus: {
+    name: "Sanctum Colossus",
+    plural: "Sanctum Colossi",
+    zone: "obsid",
+    hp: 3.0,
+    dmg: 1.9,
+    spd: 60,
+    r: 34,
+    h: 92,
+    range: 150,
+    cd: 3.6,
+    atk: "cone",
+    blood: "#b06aff",
+    el: "shadow",
+    df: 0.12,
+  },
+});
+for (const k in ENEMIES) ENEMIES[k].id = k;
+for (const k of ["treant", "brute", "golem"]) ENEMIES[k].df = 0.08;
+Object.assign(ZONE_MOBS, {
+  fields: ["puff", "puff", "hare", "beetle", "cap"],
+  frost: ["snowling", "rimewolf", "rimewolf", "owl", "icegolem"],
+  obsid: ["hound", "knight", "knight", "seer", "colossus"],
+});
+Object.assign(RARES, {
+  fields: [
+    ["Grandmother Puff", "puff"],
+    ["Old Brasshide", "beetle"],
+    ["The Red Cap", "cap"],
+  ],
+  frost: [
+    ["Whitemaw", "rimewolf"],
+    ["Sister Hush", "owl"],
+    ["Boreas Unthawed", "icegolem"],
+  ],
+  obsid: [
+    ["Sir Morrow", "knight"],
+    ["The Blind Oracle", "seer"],
+    ["Gravemount", "colossus"],
+  ],
+});
+/* Zone MVPs and dungeon bosses. skin: colours of the regal frame (56-art-more.js). */
+Object.assign(BOSSES, {
+  dewqueen: {
+    name: "Mirabel, the Dew Queen",
+    zone: "fields",
+    rig: "tyrant",
+    skin: "dew",
+    hp: 44,
+    dmg: 1.4,
+    col: "#7fc8f0",
+    pool: "crystal",
+    el: "water",
+    mvp: true,
+    moves: ["fists", "rain", "donut", "novaring"],
+  },
+  frostwyrm: {
+    name: "Skadrith, the Frostwyrm",
+    zone: "frost",
+    rig: "wyrm",
+    hp: 82,
+    dmg: 1.9,
+    segs: 17,
+    col: "#a8e0ff",
+    pool: "crystal",
+    el: "water",
+    mvp: true,
+    moves: ["breath", "spiral", "charge", "grid", "novaring", "burrow"],
+  },
+  obsidking: {
+    name: "Morvath, the Obsidian Sovereign",
+    zone: "obsid",
+    rig: "tyrant",
+    skin: "obsid",
+    hp: 86,
+    dmg: 2.0,
+    col: "#b06aff",
+    el: "shadow",
+    mvp: true,
+    moves: ["fists", "cross", "grid", "beams", "spiral", "donut"],
+  },
+  rootking: {
+    name: "Eldrun, the Rootbound King",
+    zone: "rift",
+    rig: "tyrant",
+    skin: "moss",
+    hp: 34,
+    dmg: 1.5,
+    col: "#8fc46a",
+    pool: "poison",
+    el: "earth",
+    moves: ["fists", "rain", "donut"],
+  },
+  drowned: {
+    name: "Abbess Nerys, the Drowned",
+    zone: "rift",
+    rig: "tyrant",
+    skin: "tide",
+    hp: 38,
+    dmg: 1.6,
+    col: "#5ab4d8",
+    pool: "crystal",
+    el: "water",
+    moves: ["fists", "spiral", "novaring", "rain"],
+  },
+  forgeheart: {
+    name: "Korrag Forgeheart",
+    zone: "rift",
+    rig: "tyrant",
+    skin: "ember",
+    hp: 42,
+    dmg: 1.7,
+    col: "#ff8a3c",
+    pool: "lava",
+    el: "fire",
+    moves: ["fists", "cross", "donut", "rain"],
+  },
+  rimequeen: {
+    name: "Isolde, the Rimeglass Queen",
+    zone: "rift",
+    rig: "tyrant",
+    skin: "ice",
+    hp: 46,
+    dmg: 1.8,
+    col: "#a8e0ff",
+    pool: "crystal",
+    el: "water",
+    moves: ["fists", "grid", "spiral", "beams"],
+  },
+  ymir: {
+    name: "Ymir's Last Echo",
+    zone: "rift",
+    rig: "tyrant",
+    skin: "ymir",
+    hp: 54,
+    dmg: 2.0,
+    col: "#ffd76a",
+    el: "holy",
+    moves: ["fists", "cross", "grid", "beams", "spiral", "donut", "novaring"],
+  },
+});
+for (const k in BOSSES) BOSSES[k].id = k;
+Object.assign(ZONE_BOSS, { fields: "dewqueen", frost: "frostwyrm", obsid: "obsidking" });
+/* What a zone's monsters like to drop, and what finishing its waypoints and chests gives for good. */
+const ZONE_SLOT = { fields: "boots", woods: "relic", cavern: "ring", ash: "weapon", frost: "armor", obsid: "helm" },
+  CHESTS = 5;
+const ZONE_BONUS = {
+  fields: [{ hpFlat: 50 }, "+50 max health"],
+  woods: [{ dmg: 2 }, "+2% damage"],
+  cavern: [{ armorPct: 3 }, "+3% armor"],
+  ash: [{ crit: 1 }, "+1% Crit Chance"],
+  frost: [{ hp: 2 }, "+2% max health"],
+  obsid: [{ dmg: 3 }, "+3% damage"],
+};
+/* rule: the boss's own trick (79-dungeon.js). at: zone and distance along its road for the entrance. */
+const DUNGEONS = [
+  {
+    id: "cellar",
+    name: "Rootcellar Warren",
+    lv: 20,
+    boss: "rootking",
+    theme: "woods",
+    at: ["woods", 2300],
+    rule: "summon",
+    tip: "Calls thornlings to his side. Clear them or be swarmed.",
+  },
+  {
+    id: "ossuary",
+    name: "The Drowned Ossuary",
+    lv: 40,
+    boss: "drowned",
+    theme: "cavern",
+    at: ["cavern", 2300],
+    rule: "flood",
+    tip: "Water rises under your feet. Keep moving.",
+  },
+  {
+    id: "foundry",
+    name: "Cinder Foundry",
+    lv: 60,
+    boss: "forgeheart",
+    theme: "ash",
+    at: ["ash", 2300],
+    rule: "shield",
+    tip: "Raises a molten shield. Break it before it bursts.",
+  },
+  {
+    id: "keep",
+    name: "Rimeglass Keep",
+    lv: 80,
+    boss: "rimequeen",
+    theme: "frost",
+    at: ["frost", 2300],
+    rule: "blizzard",
+    tip: "When the blizzard comes, only the marked circle is safe.",
+  },
+  {
+    id: "throne",
+    name: "Throne of Ymir",
+    lv: 95,
+    boss: "ymir",
+    theme: "obsid",
+    at: ["obsid", 2300],
+    rule: "enrage",
+    tip: "Below a quarter health he rages: faster, harder, no rest.",
+  },
+];
+const dungeonBy = (id) => DUNGEONS.find((d) => d.id === id) || null;
+/* What Kafra Coins buy at a bounty board. */
+const COIN_SHOP = [
+  { id: "gear", name: "Two-socket weapon", cost: 14 },
+  { id: "suit", name: "Rare armor, boots or trinket", cost: 10 },
+  { id: "oridecon", name: "3 Oridecon", cost: 4 },
+  { id: "elunium", name: "3 Elunium", cost: 4 },
+  { id: "enriched", name: "Enriched catalyst", cost: 5 },
+  { id: "hd", name: "HD catalyst", cost: 8 },
+  { id: "scroll", name: "Repair Scroll", cost: 7 },
+];
+/* ---- progress flags in a save ---- */
+const zoneFound = (c, z) => ({
+  way: [z, z + "2"].filter((k) => c.wp && c.wp[k]).length,
+  chest: Array.from({ length: CHESTS }, (_, i) => z + "." + i).filter((k) => c.mc && c.mc[k]).length,
+});
+const zoneDone = (c, z) => {
+  const f = zoneFound(c, z);
+  return f.way === 2 && f.chest === CHESTS;
+};
+const zoneOpen = (c, z) => z === "hub" || !!(c.way && c.way[z]) || c.level >= ZONES[z].min;
+/* A place to travel to: "hub", a zone, a zone with 2 for its far waypoint, or "dg:" and a dungeon. */
+const placeZone = (k) =>
+  k === "hub" ? "hub" : k.startsWith("dg:") ? (dungeonBy(k.slice(3)) || { at: [null] }).at[0] : k.replace(/2$/, "");
+const placeName = (k) =>
+  k === "hub"
+    ? "Lanternrest"
+    : k.startsWith("dg:")
+      ? dungeonBy(k.slice(3)).name
+      : ZONES[placeZone(k)].name + (/2$/.test(k) ? ", far waypoint" : "");
+const placeOpen = (c, k) => {
+  const z = placeZone(k);
+  if (z !== "hub" && !ZONES[z]) return false;
+  return k.startsWith("dg:")
+    ? c.level >= dungeonBy(k.slice(3)).lv
+    : /2$/.test(k)
+      ? !!(c.wp && c.wp[k]) || c.level >= ZONES[z].min + 8
+      : zoneOpen(c, z);
+};
+const warpFee = (c, k) => {
+  const z = placeZone(k);
+  return z === "hub" || zoneDone(c, z) ? 0 : Math.round(20 + ZONES[z].min * 9 + (k === z ? 0 : 40));
+};
 
 /* ---- Properties. Attacker's property against the defender's; anything not listed is 100%. ---- */
 const ELEMENTS = {
@@ -1398,9 +1998,9 @@ for (const [k, el] of Object.entries({
 }
 const MVP_WORLD_CD = 300,
   MVP_DUNGEONS = [
-    { id: "tidewyrm", name: "The Sunken Choir", lv: 10, cd: 600 },
-    { id: "galewyrm", name: "Stormspire Hollow", lv: 18, cd: 900 },
-    { id: "hollowking", name: "The Regent's Rest", lv: 25, cd: 1200 },
+    { id: "tidewyrm", name: "The Sunken Choir", lv: 25, cd: 600 },
+    { id: "galewyrm", name: "Stormspire Hollow", lv: 45, cd: 900 },
+    { id: "hollowking", name: "The Regent's Rest", lv: 65, cd: 1200 },
   ];
 const mvpLeft = (c, d) => Math.max(0, Math.ceil(d.cd - (Date.now() - ((c.mvp && c.mvp[d.id]) || 0)) / 1000));
 
@@ -1432,6 +2032,28 @@ const CARDS = {
   galewyrm: { tag: "weapon", stat: { haste: 10 }, el: "wind" },
   hollowking: { tag: "accessory", stat: { dmg: 6, leech: 3 }, res: { ghost: 30 } },
 };
+Object.assign(CARDS, {
+  puff: { tag: "armor", stat: { hp: 3, regen: 1 } },
+  hare: { tag: "garment", stat: { speed: 3 } },
+  beetle: { tag: "armor", stat: { armor: 20 }, res: { earth: 10 } },
+  cap: { tag: "accessory", stat: { hp: 3 }, vs: { earth: 10 } },
+  snowling: { tag: "accessory", stat: { haste: 4 }, res: { water: 15 } },
+  rimewolf: { tag: "weapon", stat: { crit: 4, critDmg: 8 } },
+  owl: { tag: "garment", stat: { speed: 4 }, res: { wind: 20 } },
+  icegolem: { tag: "armor", stat: { hp: 7 }, res: { water: 25 } },
+  hound: { tag: "weapon", stat: { crit: 3, leech: 2 } },
+  knight: { tag: "weapon", stat: { dmg: 5 }, vs: { shadow: 10 } },
+  seer: { tag: "accessory", stat: { dmg: 3, haste: 4 } },
+  colossus: { tag: "armor", stat: { hp: 8 }, res: { shadow: 20 } },
+  dewqueen: { tag: "accessory", stat: { hp: 6, regen: 8 } },
+  frostwyrm: { tag: "weapon", stat: { dmg: 8, haste: 5 }, el: "water" },
+  obsidking: { tag: "weapon", stat: { dmg: 11, critDmg: 15 }, el: "shadow" },
+  rootking: { tag: "armor", stat: { hp: 7 }, res: { earth: 25 } },
+  drowned: { tag: "garment", stat: { speed: 4, hp: 4 }, res: { water: 20 } },
+  forgeheart: { tag: "weapon", stat: { dmg: 7 }, el: "fire" },
+  rimequeen: { tag: "accessory", stat: { critDmg: 20, crit: 3 } },
+  ymir: { tag: "accessory", stat: { dmg: 8, hp: 8 }, res: { holy: 20 } },
+});
 const cardSrc = (id) => ENEMIES[id] || BOSSES[id],
   cardName = (id) => cardSrc(id).name.split(",")[0] + " Card",
   cardMvp = (id) => !!BOSSES[id];
@@ -1454,11 +2076,11 @@ const fixCards = (it) => {
   if (!L.length) delete o.cards;
   return o;
 };
-const CARD_RATE = (e) => (e.boss ? (e.bd.mvp ? 0.1 : 0.04) : e.elite ? 0.02 : 0.004);
+const CARD_RATE = (e) => (e.boss ? (e.bd.mvp ? 0.1 : 0.04) : e.rare ? 0.08 : e.elite ? 0.02 : 0.004);
 
 /* ---- Job skills. Every class has Novice skills, and every job on both lines adds an active skill and a passive one.
    They unlock with the job at rank 1. Skill points, one per Job Lv, raise them to rank 10.
-   at: line * 10 + tier, or 0 for Novice. Actives join ABILITIES, so cooldowns, cost and aiming work as for any other skill. ---- */
+   at: line * 10 + tier (1 to 4), or 0 for Novice. Actives join ABILITIES, so cooldowns, cost and aiming work as for any other skill. ---- */
 const SKILL_MAX = 10,
   SKILL_RANK = 0.08;
 const SKILLS = {
@@ -1498,7 +2120,7 @@ const SKILLS = {
   plate: { cls: "bladeweaver", at: 2, name: "Heavy Plate", stat: { armorPct: 3 } },
   dragon: {
     cls: "bladeweaver",
-    at: 3,
+    at: 4,
     name: "Dragon's Breath",
     cd: 17,
     cost: 25,
@@ -1506,7 +2128,7 @@ const SKILLS = {
     say: (k) => `Breathe fire in a wide cone. Six waves each deal ${Math.round(115 * k)}% power and burn.`,
     when: (f) => f.d < 220,
   },
-  runecraft: { cls: "bladeweaver", at: 3, name: "Rune Craft", stat: { critDmg: 4 } },
+  runecraft: { cls: "bladeweaver", at: 4, name: "Rune Craft", stat: { critDmg: 4 } },
   cartswing: {
     cls: "bladeweaver",
     at: 11,
@@ -1532,7 +2154,7 @@ const SKILLS = {
   weaponcare: { cls: "bladeweaver", at: 12, name: "Weapon Care", stat: { wdPct: 1.5 } },
   turret: {
     cls: "bladeweaver",
-    at: 13,
+    at: 14,
     name: "Clockwork Turret",
     cd: 24,
     cost: 25,
@@ -1541,7 +2163,7 @@ const SKILLS = {
     say: (k) => `Set up a turret for 12 sec. Every half second it fires at the nearest enemy for ${Math.round(60 * k)}% power.`,
     when: (f) => f.near >= 2 || f.big,
   },
-  plating: { cls: "bladeweaver", at: 13, name: "Riveted Plating", stat: { ward: 1 } },
+  plating: { cls: "bladeweaver", at: 14, name: "Riveted Plating", stat: { ward: 1 } },
 
   /* Pyromancer: Novice, then Mage, Wizard, Warlock, and Acolyte, Priest, Arch Bishop */
   arc: {
@@ -1581,7 +2203,7 @@ const SKILLS = {
   reach: { cls: "pyromancer", at: 2, name: "Wide Weave", stat: { area: 2 } },
   gravity: {
     cls: "pyromancer",
-    at: 3,
+    at: 4,
     name: "Gravity Well",
     cd: 18,
     cost: 35,
@@ -1590,7 +2212,7 @@ const SKILLS = {
     say: (k) => `Open a well that drags enemies in for 2.5 sec, then collapses for ${Math.round(620 * k)}% power.`,
     when: (f) => f.near >= 2 || f.big,
   },
-  pact: { cls: "pyromancer", at: 3, name: "Dark Pact", stat: { crit: 1 } },
+  pact: { cls: "pyromancer", at: 4, name: "Dark Pact", stat: { crit: 1 } },
   mend: {
     cls: "pyromancer",
     at: 11,
@@ -1616,7 +2238,7 @@ const SKILLS = {
   devotion: { cls: "pyromancer", at: 12, name: "Devotion", stat: { ward: 0.8 } },
   judgment: {
     cls: "pyromancer",
-    at: 13,
+    at: 14,
     name: "Judgment",
     cd: 17,
     cost: 35,
@@ -1625,7 +2247,7 @@ const SKILLS = {
     say: (k) => `Three pillars of light fall on a spot, each for ${Math.round(240 * k)}% power. The last one stuns for 1 sec.`,
     when: () => true,
   },
-  grace: { cls: "pyromancer", at: 13, name: "Grace", stat: { dmg: 1, regenPct: 4 } },
+  grace: { cls: "pyromancer", at: 14, name: "Grace", stat: { dmg: 1, regenPct: 4 } },
 
   /* Shadowstalker: Novice, then Thief, Assassin, Guillotine Cross, and Archer, Hunter, Ranger */
   smoke: {
@@ -1664,7 +2286,7 @@ const SKILLS = {
   katar: { cls: "shadowstalker", at: 2, name: "Katar Mastery", stat: { critDmg: 4 } },
   venomburst: {
     cls: "shadowstalker",
-    at: 3,
+    at: 4,
     name: "Venom Burst",
     cd: 16,
     cost: 35,
@@ -1672,7 +2294,7 @@ const SKILLS = {
     say: (k) => `Release every toxin at once for ${Math.round(320 * k)}% power around you. Poisoned enemies take double.`,
     when: (f) => f.near >= 2 && f.d < 170,
   },
-  toxins: { cls: "shadowstalker", at: 3, name: "Deadly Toxins", stat: { dmg: 1.5 } },
+  toxins: { cls: "shadowstalker", at: 4, name: "Deadly Toxins", stat: { dmg: 1.5 } },
   volley: {
     cls: "shadowstalker",
     at: 11,
@@ -1699,7 +2321,7 @@ const SKILLS = {
   trapper: { cls: "shadowstalker", at: 12, name: "Trapper", stat: { quick: 1.5 } },
   hawk: {
     cls: "shadowstalker",
-    at: 13,
+    at: 14,
     name: "Hawk Companion",
     cd: 25,
     cost: 30,
@@ -1707,7 +2329,75 @@ const SKILLS = {
     say: (k) => `Whistle for a hawk. For 14 sec it dives at the nearest enemy every 0.8 sec for ${Math.round(105 * k)}% power.`,
     when: (f) => f.near >= 1,
   },
-  wilds: { cls: "shadowstalker", at: 13, name: "Call of the Wilds", stat: { dmg: 1, speed: 0.5 } },
+  wilds: { cls: "shadowstalker", at: 14, name: "Call of the Wilds", stat: { dmg: 1, speed: 0.5 } },
+  /* Transcendent: the fourth step of each line */
+  drive: {
+    cls: "bladeweaver",
+    at: 3,
+    name: "Spiral Drive",
+    cd: 14,
+    cost: 25,
+    aim: "dir",
+    say: (k) => `Five drilling thrusts straight ahead, each for ${Math.round(125 * k)}% power through everything in reach.`,
+    when: (f) => f.d < 190,
+  },
+  valor: { cls: "bladeweaver", at: 3, name: "Valor", stat: { dmg: 1.2, hp: 1 } },
+  overcharge: {
+    cls: "bladeweaver",
+    at: 13,
+    name: "Overcharge",
+    cd: 26,
+    cost: 20,
+    aim: "self",
+    say: (k) => `Heat your weapon white for 10 sec: +${Math.round(20 * k)}% damage and +12% Haste.`,
+    when: (f) => f.near >= 1,
+  },
+  temper: { cls: "bladeweaver", at: 13, name: "Tempered Steel", stat: { wdPct: 1.2, armorPct: 1.5 } },
+  icestorm: {
+    cls: "pyromancer",
+    at: 3,
+    name: "Glass Winter",
+    cd: 16,
+    cost: 35,
+    aim: "point",
+    range: 460,
+    say: (k) => `Eight shards of winter fall on a spot, each for ${Math.round(140 * k)}% power, slowing everything for 3 sec.`,
+    when: (f) => f.near >= 2 || f.big,
+  },
+  amplify: { cls: "pyromancer", at: 3, name: "Mystic Amplifier", stat: { dmg: 1.2, flow: 2 } },
+  aegis: {
+    cls: "pyromancer",
+    at: 13,
+    name: "Aegis",
+    cd: 22,
+    cost: 30,
+    aim: "self",
+    say: (k) => `Shelter yourself and party members close by for 8 sec: ${Math.round(Math.min(45, 25 * k))}% less damage taken.`,
+    when: (f) => f.hp < 0.7,
+  },
+  meditate: { cls: "pyromancer", at: 13, name: "Meditation", stat: { flow: 4, regenPct: 6 } },
+  reaper: {
+    cls: "shadowstalker",
+    at: 3,
+    name: "Soul Reaper",
+    cd: 15,
+    cost: 35,
+    aim: "dir",
+    say: (k) => `Eight strikes too fast to follow, each for ${Math.round(85 * k)}% power, at whatever stands before you.`,
+    when: (f) => f.d < 120,
+  },
+  edge: { cls: "shadowstalker", at: 3, name: "Advanced Edge", stat: { crit: 0.8, critDmg: 2 } },
+  snipe: {
+    cls: "shadowstalker",
+    at: 13,
+    name: "Focused Shot",
+    cd: 13,
+    cost: 30,
+    aim: "dir",
+    say: (k) => `One perfect arrow for ${Math.round(480 * k)}% power through every enemy in a line.`,
+    when: () => true,
+  },
+  windwalk: { cls: "shadowstalker", at: 13, name: "Wind Walk", stat: { speed: 1, haste: 1 } },
 };
 const SKILL_STAT = {
   hp: "max health",
@@ -1760,13 +2450,13 @@ const skillsOf = (c) => {
   for (let t = 0; t <= (c.job || 0); t++) L.push(...skillsAt(c.cls, c.line === 1 ? 1 : 0, t));
   return L;
 };
-/* Four extra places on the hotbar. The hero's own order comes first, and new skills take the free places. */
+/* Five extra places on the hotbar. The hero's own order comes first, and new skills take the free places. */
 const barOf = (c) => {
   const own = skillsOf(c)
       .filter((s) => !s.stat)
       .map((s) => s.id),
     B = Array.isArray(c.bar) ? c.bar : [],
-    out = [0, 1, 2, 3].map((i) => (own.includes(B[i]) && B.indexOf(B[i]) === i ? B[i] : null));
+    out = [0, 1, 2, 3, 4].map((i) => (own.includes(B[i]) && B.indexOf(B[i]) === i ? B[i] : null));
   for (const id of own)
     if (!out.includes(id)) {
       const i = out.indexOf(null);
@@ -1786,77 +2476,92 @@ const skillStats = (c) => {
 };
 
 /* ---- What a job change asks for: Base Lv, Job Lv and one trial of its own. Progress counts by itself, before the levels are there too. ---- */
-const JOB_CAP = [10, 40, 40, 50],
-  JOB_REQ = [0, 10, 20, 20];
-const JOB_TRIALS = {
-  bladeweaver: {
-    1: { kind: "kill", zone: "woods", target: "wolf", need: 15, title: "The Wolf Road", text: "Defeat 15 Gloomwolves" },
-    2: { kind: "kill", zone: "ash", target: "brute", need: 12, title: "Slag and Shield", text: "Defeat 12 Magma Brutes" },
-    3: {
-      kind: "mvp",
-      zone: "ash",
-      target: "cinderwyrm",
-      need: 1,
-      title: "Heart of the Cinderwyrm",
-      text: "Defeat the MVP Ignathar in the Ashlands",
+/* Job Lv runs from 1 to 70 across all jobs and never starts over. */
+const JOB_MAX = 70,
+  JOB_REQ = [0, 10, 30, 50, 65];
+const YMIR = "Ymir's Trial: ",
+  JOB_TRIALS = {
+    bladeweaver: {
+      1: {
+        kind: "kill",
+        zone: "fields",
+        target: "beetle",
+        need: 12,
+        title: "Shells and Steel",
+        text: "Defeat 12 Brassbacks in the Starter Fields",
+      },
+      2: { kind: "kill", zone: "cavern", target: "golem", need: 10, title: "Stone and Shield", text: "Defeat 10 Geode Golems" },
+      3: { kind: "dgn", zone: "ash", target: "foundry", need: 1, title: YMIR + "the Forge", text: "Clear the Cinder Foundry" },
+      4: {
+        kind: "mvp",
+        zone: "frost",
+        target: "frostwyrm",
+        need: 1,
+        title: "Heart of the Frostwyrm",
+        text: "Defeat the MVP Skadrith in Frostspire Peaks",
+      },
+      11: { kind: "collect", zone: "fields", target: "ore", need: 5, title: "Stock the Cart", text: "Gather 5 loads of Gloamsteel ore" },
+      12: {
+        kind: "craft",
+        zone: "hub",
+        target: "upgrade",
+        need: 5,
+        title: "Brannoc's Trial",
+        text: "Refine gear 5 times with success at Brannoc's forge",
+      },
+      13: { kind: "kill", zone: "ash", target: "brute", need: 20, title: YMIR + "the Anvil", text: "Defeat 20 Magma Brutes" },
+      14: { kind: "kill", zone: "frost", target: "icegolem", need: 20, title: "Parts from the Ice", text: "Defeat 20 Glacier Golems" },
     },
-    11: { kind: "collect", zone: "woods", target: "ore", need: 6, title: "Stock the Cart", text: "Gather 6 loads of Gloamsteel ore" },
-    12: {
-      kind: "craft",
-      zone: "hub",
-      target: "upgrade",
-      need: 5,
-      title: "Brannoc's Trial",
-      text: "Refine gear 5 times with success at Brannoc's forge",
+    pyromancer: {
+      1: {
+        kind: "kill",
+        zone: "fields",
+        target: "puff",
+        need: 15,
+        title: "Water and Spark",
+        text: "Defeat 15 Dewpuffs in the Starter Fields",
+      },
+      2: { kind: "kill", zone: "cavern", target: "sentinel", need: 12, title: "Borrowed Light", text: "Defeat 12 Prism Sentinels" },
+      3: {
+        kind: "mvp",
+        zone: "ash",
+        target: "cinderwyrm",
+        need: 1,
+        title: YMIR + "the Flame",
+        text: "Defeat the MVP Ignathar on Ashfall Ridge",
+      },
+      4: { kind: "dgn", zone: "frost", target: "keep", need: 1, title: "The Queen's Library", text: "Clear Rimeglass Keep" },
+      11: { kind: "collect", zone: "fields", target: "herb", need: 8, title: "Oil for the Lanterns", text: "Gather 8 loads of Moonpetal" },
+      12: { kind: "kill", zone: "cavern", target: "shard", need: 25, title: "Rest for the Buried", text: "Defeat 25 Shardlings" },
+      13: { kind: "dgn", zone: "ash", target: "foundry", need: 1, title: YMIR + "the Vigil", text: "Clear the Cinder Foundry" },
+      14: { kind: "kill", zone: "obsid", target: "knight", need: 20, title: "Light Against Glass", text: "Defeat 20 Obsidian Knights" },
     },
-    13: { kind: "kill", zone: "cavern", target: "golem", need: 20, title: "Parts from the Deep", text: "Defeat 20 Geode Golems" },
-  },
-  pyromancer: {
-    1: { kind: "kill", zone: "woods", target: "wisp", need: 10, title: "Borrowed Light", text: "Defeat 10 Wailing Wisps" },
-    2: { kind: "kill", zone: "ash", target: "imp", need: 25, title: "Playing with Fire", text: "Defeat 25 Cinder Imps" },
-    3: {
-      kind: "mvp",
-      zone: "rift",
-      target: "hollowking",
-      need: 1,
-      title: "The Regent's Secret",
-      text: "Defeat the MVP Oswin in The Regent's Rest",
+    shadowstalker: {
+      1: { kind: "bounty", zone: "fields", target: "elite", need: 2, title: "Marked Purses", text: "Defeat 2 elites, anywhere" },
+      2: { kind: "kill", zone: "cavern", target: "stalker", need: 15, title: "Hunt the Hunters", text: "Defeat 15 Void Stalkers" },
+      3: {
+        kind: "dungeon",
+        zone: "rift",
+        target: "rift",
+        need: 1,
+        tier: 5,
+        title: YMIR + "the Unlit Blade",
+        text: "Clear a Mythic +5 rift or higher in time",
+      },
+      4: { kind: "dgn", zone: "frost", target: "keep", need: 1, title: "A Throne Unwatched", text: "Clear Rimeglass Keep" },
+      11: { kind: "kill", zone: "fields", target: "hare", need: 12, title: "Moving Targets", text: "Defeat 12 Meadow Hares" },
+      12: { kind: "kill", zone: "woods", target: "treant", need: 12, title: "Through the Canopy", text: "Defeat 12 Rootbound Husks" },
+      13: {
+        kind: "mvp",
+        zone: "rift",
+        target: "hollowking",
+        need: 1,
+        title: YMIR + "the Long Shot",
+        text: "Defeat the MVP Oswin in The Regent's Rest",
+      },
+      14: { kind: "kill", zone: "frost", target: "owl", need: 25, title: "Above the Storm", text: "Defeat 25 Hoarfrost Owls" },
     },
-    11: { kind: "collect", zone: "woods", target: "herb", need: 8, title: "Oil for the Lanterns", text: "Gather 8 loads of Moonpetal" },
-    12: { kind: "kill", zone: "ash", target: "ghoul", need: 30, title: "Rest for the Burned", text: "Defeat 30 Ash Ghouls" },
-    13: {
-      kind: "mvp",
-      zone: "cavern",
-      target: "prismwyrm",
-      need: 1,
-      title: "Light Without a Sun",
-      text: "Defeat the MVP Ilmaxis in the Crystal Caverns",
-    },
-  },
-  shadowstalker: {
-    1: { kind: "bounty", zone: "woods", target: "elite", need: 2, title: "Marked Purses", text: "Defeat 2 elites, anywhere" },
-    2: { kind: "kill", zone: "cavern", target: "stalker", need: 20, title: "Hunt the Hunters", text: "Defeat 20 Void Stalkers" },
-    3: {
-      kind: "dungeon",
-      zone: "rift",
-      target: "rift",
-      need: 1,
-      tier: 5,
-      title: "The Unlit Blade",
-      text: "Clear a Mythic +5 rift or higher in time",
-    },
-    11: { kind: "kill", zone: "woods", target: "thorn", need: 12, title: "Moving Targets", text: "Defeat 12 Thornlings" },
-    12: { kind: "kill", zone: "cavern", target: "shard", need: 25, title: "Quick Prey", text: "Defeat 25 Shardlings" },
-    13: {
-      kind: "mvp",
-      zone: "rift",
-      target: "galewyrm",
-      need: 1,
-      title: "Above the Storm",
-      text: "Defeat the MVP Sirrocai in Stormspire Hollow",
-    },
-  },
-};
+  };
 for (const cls in JOB_TRIALS) for (const k in JOB_TRIALS[cls]) JOB_TRIALS[cls][k].key = k;
 const jobTrial = (c, line, tier) => JOB_TRIALS[c.cls][line * 10 + tier] || null,
   trialHave = (c, q) => Math.min(q.need, Math.floor(+(c.jq && c.jq[q.key]) || 0));
@@ -1865,7 +2570,7 @@ const openLines = (c) => (!(c.job > 0) || (c.line !== 0 && c.line !== 1) ? [0, 1
 /* The three conditions for the next job on a line. null at the highest job. */
 function jobCheck(c, line) {
   const t = (c.job || 0) + 1;
-  if (t > 3) return null;
+  if (t > 4) return null;
   const q = jobTrial(c, line, t),
     have = trialHave(c, q),
     jl = jobLevel(c),
@@ -1886,7 +2591,35 @@ function jobCheck(c, line) {
 const TALENT_CAP = 34,
   talentTotal = (l) => Math.min(l, TALENT_CAP) - 1,
   attrTotal = (l) => 3 * (l - 1) + 2 * Math.max(0, l - TALENT_CAP);
-const jobXpNeed = (tier, jl) => Math.round(xpNeed(Math.min(MAX_LEVEL, JOB_LEVEL[tier] + jl - 1)) * (tier ? 0.7 : 0.6));
+/* Which Base Lv a Job Lv goes with, so both arrive at each job together: 10 at 10, 30 at 40, 50 at 70, 65 at 90, 70 at 100. */
+const JOB_PACE = [
+    [1, 1],
+    [10, 10],
+    [30, 40],
+    [50, 70],
+    [65, 90],
+    [70, 100],
+  ],
+  jobPace = (jl) => {
+    for (let i = 1; i < JOB_PACE.length; i++) {
+      const [a, x] = JOB_PACE[i - 1],
+        [b, y] = JOB_PACE[i];
+      if (jl <= b) return lerp(x, y, (jl - a) / (b - a));
+    }
+    return 100;
+  };
+const jobXpNeed = (jl) => {
+  const a = jobPace(jl),
+    b = jobPace(jl + 1);
+  return Math.max(40, Math.round(xpNeed((a + b) / 2) * (b - a) * 0.9));
+};
+/* 90 skill points by Job Lv 70: exactly what it takes to master the ten skills of a finished hero. */
+const skillTotal = (jl) => Math.round((90 * (jl - 1)) / (JOB_MAX - 1)),
+  skillSpent = (c) => {
+    let n = 0;
+    for (const k in c.sk || {}) n += c.sk[k];
+    return n;
+  };
 
 /* ============================ 3. STATS, ITEMS, CHARACTER =================== */
 
@@ -2051,11 +2784,11 @@ function itemStats(it) {
 }
 
 const xpNeed = (l) => Math.round(70 + 62 * l + 31 * Math.pow(l, 2.08));
-const ASC_XP = 150000;
-/* Up to 30 health grows as it always has. Past that it follows what heroes gain per level, or fights would take minutes. */
+const ASC_XP = 450000;
+/* Up to 20 health grows by a fixed share per level. Past that it follows what heroes gain, so a fair fight lasts about as long at 30 as at 100. */
 const mobHp = (l) => {
-  const k = Math.min(l, 30);
-  return (72 * Math.pow(1.187, k - 1) + 40 * (k - 1)) * Math.pow(1.062, Math.max(0, l - 30));
+  const k = Math.min(l, 20);
+  return (72 * Math.pow(1.187, k - 1) + 40 * (k - 1)) * Math.pow(Math.max(1, l / 20), 2.95);
 };
 const mobDmg = (l) => (13 + 17 * l + 0.06 * l * l) * Math.min(1, 0.6 + 0.08 * l); // gentle for the first few levels
 const mobXp = (l) => (8 + 3.4 * l + 0.12 * l * l) * (1 + 0.02 * Math.max(0, l - 30));
@@ -2077,13 +2810,12 @@ const jobMax = (level) => JOB_LEVEL.filter((l) => level >= l).length - 1;
 /* A job once earned is kept, even though later jobs now ask for more. A save from before jobs (or a damaged value) gets the tier
    its level had earned under the first rules. */
 const JOB_FIRST = [1, 5, 15, 25],
-  fixJob = (job, level) => (Number.isInteger(job) && job >= 0 && job <= 3 ? job : JOB_FIRST.filter((l) => level >= l).length - 1);
+  fixJob = (job, level) => (Number.isInteger(job) && job >= 0 && job <= 4 ? job : JOB_FIRST.filter((l) => level >= l).length - 1);
 /* The next tier when everything it asks for is done, otherwise 0. */
 const nextJob = (c) => (openLines(c).some((l) => (jobCheck(c, l) || {}).ok) ? (c.job || 0) + 1 : 0);
 const jobLine = (c) => JOB_LINES[c.cls][c.line === 1 ? 1 : 0];
-const jobName = (c, tier = c.job || 0) => jobLine(c).names[tier];
-/* Job Lv has its own experience and starts over with every job. */
-const jobLevel = (c) => clamp(Math.floor(+c.jlv) || 1, 1, JOB_CAP[c.job || 0]);
+const jobName = (c, tier = c.job || 0) => lineName(c.cls, c.line, tier, c.br);
+const jobLevel = (c) => clamp(Math.floor(+c.jlv) || 1, 1, JOB_MAX);
 const jobReady = (c) => {
   const n = nextJob(c);
   return n === 1 ? "Job change ready!" : n ? `Change job: ${jobName(c, n)}` : "";
@@ -2110,6 +2842,12 @@ function newCharacter(cls, name) {
     skp: 0,
     sk: {},
     bar: [],
+    br: 0,
+    jv: 2,
+    wp: {},
+    mc: {},
+    coins: 0,
+    dgn: {},
     jq: {},
     adv: {},
     party: null,
@@ -2181,32 +2919,76 @@ function repairCharacter(c) {
   out.level = clamp(Math.floor(out.level) || 1, 1, MAX_LEVEL);
   out.xp = Math.max(0, +out.xp || 0);
   out.gold = Math.max(0, Math.floor(+out.gold || 0));
-  /* A page still open from before Lv 60 cuts the level back to 30. The mark beside it puts that right. */
+  /* An older page still open somewhere cuts levels and jobs back to what it knows. mk is the mark that puts that right. */
+  const obj = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {}),
+    mk = obj(c.mk),
+    now = c.jv === 2,
+    had = Number.isFinite(+c.jlv) && +c.jlv >= 1;
   if (out.level === 30 && +c.lvx > 30) out.level = clamp(Math.floor(+c.lvx), 1, MAX_LEVEL);
+  if (out.level === 60 && +mk.lv > 60) out.level = clamp(Math.floor(+mk.lv), 1, MAX_LEVEL);
   out.lvx = out.level;
-  out.job = fixJob(c.job, out.level);
-  const had = Number.isFinite(+c.jlv) && +c.jlv >= 1,
-    obj = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {});
-  out.jlv = clamp(had ? Math.floor(+c.jlv) : out.level - JOB_FIRST[out.job] + 1, 1, JOB_CAP[out.job]);
+  /* Before the Transcendent step there were three jobs, and Job Lv started over with each. Every job is kept, and Job Lv becomes one count. */
+  let job = fixJob(c.job, out.level),
+    jl = had ? Math.floor(+c.jlv) : out.level - JOB_FIRST[Math.min(job, 3)] + 1;
+  if (!now) {
+    jl = [0, 10, 30, 64][Math.min(job, 3)] + Math.max(1, jl);
+    if (job === 3) job = 4;
+  } else {
+    if (!had) jl = Math.max(1, JOB_REQ[job]);
+    if (+mk.job > job && +mk.job <= 4) job = Math.floor(+mk.job);
+    if (+mk.jl > jl && [10, 40, 50].includes(jl)) jl = Math.floor(+mk.jl);
+  }
+  out.job = job;
+  out.jlv = clamp(jl, 1, JOB_MAX);
   out.jxp = Math.max(0, Math.floor(+c.jxp || 0));
-  out.skp = had ? clamp(Math.floor(+c.skp || 0), 0, 999) : out.level - 1;
+  out.jv = 2;
+  out.mk = { lv: out.level, job: out.job, jl: out.jlv };
+  out.br = c.br === 1 || c.br === 2 ? c.br : 0;
   out.sk = {};
   for (const k in obj(c.sk))
     if (SKILLS[k] && SKILLS[k].cls === c.cls) {
       const n = clamp(Math.floor(+c.sk[k] || 0), 0, SKILL_MAX - 1);
       if (n) out.sk[k] = n;
     }
+  out.skp = Math.max(clamp(Math.floor(+c.skp || 0), 0, 999), skillTotal(out.jlv) - skillSpent(out), 0);
   out.bar = (Array.isArray(c.bar) ? c.bar : [])
-    .slice(0, 4)
+    .slice(0, 5)
     .map((k) => (SKILLS[k] && !SKILLS[k].stat && SKILLS[k].cls === c.cls ? k : null));
   out.jq = {};
-  for (const k in obj(c.jq))
-    if (JOB_TRIALS[c.cls][k]) {
-      const n = clamp(Math.floor(+c.jq[k] || 0), 0, JOB_TRIALS[c.cls][k].need);
-      if (n) out.jq[k] = n;
-    }
+  if (now)
+    for (const k in obj(c.jq))
+      if (JOB_TRIALS[c.cls][k]) {
+        const n = clamp(Math.floor(+c.jq[k] || 0), 0, JOB_TRIALS[c.cls][k].need);
+        if (n) out.jq[k] = n;
+      }
   out.adv = {};
-  for (const k of [1, 2, 3]) if (+obj(c.adv)[k] > 0) out.adv[k] = +c.adv[k];
+  for (const k of [1, 2, 3, 4]) if (+obj(c.adv)[k] > 0) out.adv[k] = +c.adv[k];
+  /* The wider map: story place, waypoints, chests, coins, dungeons. */
+  if (!now) {
+    const i = Math.floor(+c.story || 0);
+    out.story = i <= 0 ? 0 : i >= 14 ? STORY.findIndex((q) => q.id === "n1") : STORY.findIndex((q) => q.id === STORY_OLD[i]);
+    if (i <= 0) out.storyHave = 0;
+  }
+  out.story = clamp(Math.floor(+out.story) || 0, 0, STORY.length);
+  const flags = (o, ok) => {
+    const q = {};
+    for (const k in obj(o)) if (o[k] && ok(k)) q[k] = 1;
+    return q;
+  };
+  out.wp = flags(c.wp, (k) => !!ZONES[k.replace(/2$/, "")]);
+  out.mc = flags(c.mc, (k) => /^[a-z]+\.\d$/.test(k) && !!ZONES[k.split(".")[0]]);
+  out.coins = clamp(Math.floor(+c.coins || 0), 0, 99999);
+  out.dgn = {};
+  for (const d of DUNGEONS) {
+    const q = obj(obj(c.dgn)[d.id]),
+      o = {};
+    for (const k of ["n", "h", "a", "b"]) if (+q[k] > 0) o[k] = Math.floor(+q[k]);
+    if (Object.keys(o).length) out.dgn[d.id] = o;
+  }
+  out.bounties = out.bounties.filter(
+    (b) => b && (b.kind !== "kill" || ENEMIES[b.target]) && (b.zone === "rift" || b.zone === "hub" || ZONES[b.zone])
+  );
+
   out.party = fixParty(c.party);
   out.pref = {
     invites: obj(c.pref).invites !== false,
@@ -2229,8 +3011,14 @@ function computeStats(c, b = {}) {
     const st = itemStats(it);
     for (const k in st) g[k] = (g[k] || 0) + st[k];
   }
-  const K = skillStats(c);
-  for (const k in K) g[k] = (g[k] || 0) + K[k];
+  const K = skillStats(c),
+    plus = (o, n = 1) => {
+      for (const k in o) g[k] = (g[k] || 0) + o[k] * n;
+    };
+  plus(K);
+  if (c.job >= 2)
+    plus((JOB_LINES[c.cls][c.line === 1 ? 1 : 0].br[c.br || 0] || JOB_LINES[c.cls][c.line === 1 ? 1 : 0].br[0])[3], c.job - 1);
+  for (const z in ZONE_BONUS) if (c.mc && zoneDone(c, z)) plus(ZONE_BONUS[z][0]);
   const G = (k) => g[k] || 0,
     t = (id) => c.tal[id] || 0,
     s = {},
@@ -2247,11 +3035,11 @@ function computeStats(c, b = {}) {
   s.speed = C.speed * (1 + s.speedPct / 100) * (1 + (b.speed || 0) / 100);
   s.dmg = G("dmg") + (b.dmg || 0);
   s.gold = G("gold");
-  s.hp = Math.round((C.hp + C.hpLvl * (L - 1) + s.vit * 9) * (1 + (G("hp") + t("warmblood") * 3 + t("ironhide") * 2) / 100));
+  s.hp = Math.round((C.hp + C.hpLvl * (L - 1) + s.vit * 9) * (1 + (G("hp") + t("warmblood") * 3 + t("ironhide") * 2) / 100) + G("hpFlat"));
   s.regen = (1.2 + s.vit * 0.09 + G("regen")) * (1 + t("warmblood") * 0.1) * (1 + G("regenPct") / 100);
   s.wd = (G("wd") || 6) * (1 + G("wdPct") / 100);
   s.power = s.wd * (1 + main * 0.009) * (1 + s.dmg / 100);
-  s.taken = (1 - t("unyielding") * 0.03) * (1 - Math.min(30, G("ward")) / 100);
+  s.taken = (1 - t("unyielding") * 0.03) * (1 - Math.min(30, G("ward")) / 100) * (1 - (b.guard || 0) / 100);
   s.flow = 1 + G("flow") / 100;
   s.area = 1 + G("area") / 100;
   s.quick = 1 - Math.min(40, G("quick")) / 100;
@@ -3458,6 +4246,9 @@ class Sound {
         hub: [146.8, [0, 3, 7, 10, 14], 0.9],
         woods: [130.8, [0, 2, 3, 7, 10], 1],
         ash: [98, [0, 1, 5, 7, 8], 0.8],
+        fields: [146.8, [0, 4, 7, 9, 12], 0.95],
+        frost: [174.6, [0, 2, 5, 7, 12], 1.3],
+        obsid: [92.5, [0, 1, 5, 6, 10], 0.9],
         cavern: [164.8, [0, 2, 7, 9, 11], 1.2],
         rift: [110, [0, 1, 6, 7, 10], 1],
       }[this.zone] || [130.8, [0, 3, 7], 1];
@@ -3483,7 +4274,7 @@ class Sound {
           });
       });
       this.tone({ f: n(step - 12), a: 0.5, d: 3.4, v: 0.16, at, bus });
-      const bells = this.zone === "cavern" ? 5 : this.zone === "ash" ? 1 : 3;
+      const bells = this.zone === "cavern" || this.zone === "frost" ? 5 : this.zone === "ash" || this.zone === "obsid" ? 1 : 3;
       for (let i = 0; i < bells; i++)
         if (chance(0.62))
           this.tone({
@@ -7840,6 +8631,22 @@ const NPC_LOOK = {
     long: 17,
   },
 };
+NPC_LOOK.kafra = {
+  gear: "beret",
+  cloth: "#3f6fa8",
+  cloth2: "#28466e",
+  under: "#ffffff",
+  metal: "#ecc26a",
+  metal2: "#a87a3a",
+  trim: "#fff0c4",
+  glow: "#ffe7a0",
+  skin: "#fbd9bd",
+  hair: ["#7a3a4a", "#b86478", "#f0a8b4"],
+  eye: "#4a7ab0",
+  apron: "#fffaf0",
+  noCape: 1,
+  long: 13,
+};
 /* Baked frame of a simulated player or villager: 8 walk frames, 4 attack frames, idle, by view. */
 function humanFrame(cls, look, view, mode, i) {
   const v = view === true ? 3 : view === false || view === undefined ? 1 : view,
@@ -9086,6 +9893,22 @@ const EGLOW = {
     [9.2, -63, 7, "#d9b4ff"],
   ],
 };
+/* A baked sprite in other colours. steps: [blend mode, colour, strength], painted only where the sprite is. */
+const tinted = (s, steps) => {
+  const c = mkCanvas(s.c.width, s.c.height),
+    g = c.getContext("2d");
+  g.drawImage(s.c, 0, 0);
+  for (const [op, col, a] of steps) {
+    g.globalCompositeOperation = op;
+    g.globalAlpha = a;
+    g.fillStyle = col;
+    g.fillRect(0, 0, c.width, c.height);
+  }
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = "destination-in";
+  g.drawImage(s.c, 0, 0);
+  return { ...s, c };
+};
 const WALK_F = 8,
   ATK_F = 4;
 /* frame 0..7 walk, 8..11 wind-up */
@@ -9093,7 +9916,7 @@ const enemyFrame = (id, f) =>
   Art.get("e" + id + f, () => {
     const d = EART[id],
       atk = f >= WALK_F;
-    return Art.bake(d.w, d.h, d.ax, d.ay, (g) => d.draw(g, atk ? 0.6 : (f / WALK_F) * TAU, atk ? (f - WALK_F + 1) / ATK_F : 0), {
+    const s = Art.bake(d.w, d.h, d.ax, d.ay, (g) => d.draw(g, atk ? 0.6 : (f / WALK_F) * TAU, atk ? (f - WALK_F + 1) / ATK_F : 0), {
       rim: SUN,
       rimA: 0.42,
       line: INK,
@@ -9101,6 +9924,10 @@ const enemyFrame = (id, f) =>
       ao: 0.2,
       grain: 0.4,
     });
+    if (!d.tint) return s;
+    const t = tinted(s, d.tint);
+    s.c.width = s.c.height = 0;
+    return t;
   });
 
 /* ---- Armoured wyrms. Seen from above, so parts can rotate freely. Point right. ---- */
@@ -9140,6 +9967,15 @@ const WYRM = {
     plate: ["#ffffff", "#f2f0d8", "#c4bc94"],
     gem: "#ffd84a",
     spike: "rock",
+  },
+  frostwyrm: {
+    c: ["#5a7ab0", "#86a8d4", "#b4d0ec", "#dceefa", "#ffffff"],
+    seam: "#c0f0ff",
+    horn: ["#8ab0dc", "#ffffff"],
+    eye: "#5ad0ff",
+    plate: ["#ffffff", "#eaf4ff", "#b0c8e0"],
+    gem: "#7ae0ff",
+    spike: "crystal",
   },
   prismwyrm: {
     c: ["#6f64ac", "#8f86c8", "#b2aae0", "#d6d0f2", "#f8f4ff"],
@@ -9383,11 +10219,61 @@ const wyrmPart = (id, part) =>
   });
 
 /* ---- The Rift Tyrant: a hollow king in parade armour, with two floating gauntlets ---- */
+/* The regal frame in its different liveries: armour, robe, trim, heart stone. */
+const IVORY = ["#ffffff", "#f6edda", "#d6c4b4", "#a48ca4"],
+  GILT = ["#fff0b8", "#e6b85c", "#a87a3a"],
+  REGAL = {
+    "": { iv: IVORY, pu: ["#d4bce8", "#a486c6", "#6f5496"], au: GILT, gem: ["#f6c4ee", "#b07ac8"] },
+    ghost: { iv: IVORY, pu: ["#c8ece4", "#78bcb0", "#447a78"], au: GILT, gem: ["#f6c4ee", "#b07ac8"] },
+    dew: {
+      iv: ["#ffffff", "#e6f6ff", "#b8dcf0", "#7faac8"],
+      pu: ["#d8f4c8", "#94cc88", "#588c5c"],
+      au: ["#fff6c8", "#f0cf6a", "#b08a3a"],
+      gem: ["#c4ecff", "#5aa8d8"],
+    },
+    moss: {
+      iv: ["#e8dcb8", "#b99a68", "#8b6647", "#5a4030"],
+      pu: ["#c4d88a", "#7f9f50", "#4c6a38"],
+      au: ["#f0f4b8", "#b4c86a", "#6a8040"],
+      gem: ["#e8ffa8", "#7fc040"],
+    },
+    tide: {
+      iv: ["#f0ffff", "#bfe4ea", "#7fb4c4", "#4a7a94"],
+      pu: ["#a8d0e8", "#4a88b0", "#24506e"],
+      au: ["#e8fff4", "#8fd8c4", "#4a9484"],
+      gem: ["#a8fff0", "#2aa0b8"],
+    },
+    ember: {
+      iv: ["#ffd8b0", "#b8684a", "#7a3c34", "#48242c"],
+      pu: ["#ffc478", "#e0702c", "#8a2f1c"],
+      au: ["#fff0a8", "#ffb03c", "#b8601c"],
+      gem: ["#fff0a0", "#ff6a1c"],
+    },
+    ice: {
+      iv: ["#ffffff", "#e0f2ff", "#a8d0ee", "#6f98c8"],
+      pu: ["#f0f8ff", "#b0ccf0", "#6a86c0"],
+      au: ["#ffffff", "#c8dcf0", "#8098c0"],
+      gem: ["#d8f8ff", "#58b8f0"],
+    },
+    obsid: {
+      iv: ["#b8a4cc", "#6a5684", "#40304f", "#241830"],
+      pu: ["#c890ff", "#7a3cb8", "#3c1860"],
+      au: ["#ffc8f0", "#d060b0", "#7a2868"],
+      gem: ["#ffa8f0", "#c020a0"],
+    },
+    ymir: {
+      iv: ["#fffdf0", "#fff0c0", "#e8c878", "#b08a44"],
+      pu: ["#ffffff", "#f0e8d8", "#c0b098"],
+      au: ["#ffffff", "#ffe48a", "#d0a030"],
+      gem: ["#ffffff", "#ffd040"],
+    },
+  };
 const tyrantPart = (part, skin = "") =>
   Art.get("ty" + part + skin, () => {
-    const Iv = ["#ffffff", "#f6edda", "#d6c4b4", "#a48ca4"],
-      Pu = skin ? ["#c8ece4", "#78bcb0", "#447a78"] : ["#d4bce8", "#a486c6", "#6f5496"],
-      Au = ["#fff0b8", "#e6b85c", "#a87a3a"],
+    const K = REGAL[skin] || REGAL[""],
+      Iv = K.iv,
+      Pu = K.pu,
+      Au = K.au,
       fin = { rim: SUN, rimA: 0.45, line: INK, lineW: 1, grain: 0.45, ao: 0.14 },
       q = seeded(77);
     void q;
@@ -9469,8 +10355,8 @@ const tyrantPart = (part, skin = "") =>
           Fk(g, lin(g, 0, -122, 0, -94, ...Au), 1.3);
           const c = g.createRadialGradient(-3, -111, 1, 0, -108, 10);
           c.addColorStop(0, "#ffffff");
-          c.addColorStop(0.5, "#f6c4ee");
-          c.addColorStop(1, "#b07ac8");
+          c.addColorStop(0.5, K.gem[0]);
+          c.addColorStop(1, K.gem[1]);
           g.beginPath();
           g.arc(0, -108, 9.6, 0, TAU);
           Fk(g, c, 1.1);
@@ -9665,6 +10551,575 @@ const tyrantPart = (part, skin = "") =>
       { rim: SUN, rimA: 0.4, line: INK, lineW: 1, grain: 0.4 }
     );
   });
+
+/* ---- Creatures and scenery of the newer zones. Seven are drawn from scratch; five are kin of older ones in other colours. ---- */
+const oval = (g, x, y, rx, ry, fill, w = 1.1, rot = 0) => {
+  g.beginPath();
+  g.ellipse(x, y, rx, ry, rot, 0, TAU);
+  Fk(g, fill, w);
+};
+Object.assign(EART, {
+  /* A drop of dew that decided to go for a walk */
+  puff: {
+    w: 88,
+    h: 78,
+    ax: 44,
+    ay: 66,
+    draw(g, ph, k) {
+      const b = Math.sin(ph * 2),
+        up = Math.max(0, b) * 9,
+        sq = 1 + b * 0.14 - k * 0.2;
+      g.translate(k * 5, -up);
+      g.scale(1 / Math.sqrt(sq), sq);
+      g.beginPath();
+      g.moveTo(0, -36);
+      g.bezierCurveTo(6, -28, 23, -24, 23, -10);
+      g.bezierCurveTo(23, 2, 11, 3, 0, 3);
+      g.bezierCurveTo(-11, 3, -23, 2, -23, -10);
+      g.bezierCurveTo(-23, -24, -6, -28, 0, -36);
+      g.closePath();
+      Fk(g, lin(g, -14, -32, 14, 3, "#ffffff", "#c8ecff", "#7fc0ec", "#5a98d0"), 1.2);
+      g.fillStyle = "rgba(255,255,255,.8)";
+      g.beginPath();
+      g.ellipse(-11, -16, 3.4, 6, 0.5, 0, TAU);
+      g.fill();
+      g.beginPath();
+      g.arc(-7, -7, 1.6, 0, TAU);
+      g.fill();
+      eyeBig(g, 0, -12, 3.6, 4.6, "#3f6fa8", 0.4, k);
+      eyeBig(g, 12, -12, 3.3, 4.6, "#3f6fa8", 0.4, -k);
+      blush(g, -5, -5, 3.4);
+      blush(g, 17, -5, 2.6);
+      g.fillStyle = "#4a5a88";
+      g.beginPath();
+      g.ellipse(6, -5, 2.2 + k * 3, 1.3 + k * 3.4, 0, 0, TAU);
+      g.fill();
+      g.save();
+      g.translate(0, -35);
+      g.rotate(b * 0.12);
+      for (const s of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.quadraticCurveTo(s * 4, -11, s * 14, -10);
+        g.quadraticCurveTo(s * 10, -1, 0, 0);
+        g.closePath();
+        Fk(g, PAL.leaf[1][3], 1);
+      }
+      g.restore();
+    },
+  },
+  /* Long-eared and far too confident */
+  hare: {
+    w: 112,
+    h: 116,
+    ax: 50,
+    ay: 100,
+    draw(g, ph, k) {
+      const hop = Math.abs(Math.sin(ph)) * 8,
+        s = Math.sin(ph) * 7,
+        C = ["#a87850", "#c99a68", "#e8c494", "#fff0d4"];
+      for (const [x, o] of [
+        [-13, 0],
+        [-8, 1],
+      ])
+        oval(g, x - s * (o ? 1 : -0.6), -3 - hop * 0.3, 10, 4, o ? C[1] : C[0], 1, -0.1);
+      g.save();
+      g.translate(k * 6, -hop + k * 4);
+      oval(g, -23, -21, 6.5, 6, "#fffaf0", 1);
+      g.beginPath();
+      g.moveTo(-22, -12);
+      g.bezierCurveTo(-26, -32, -4, -38, 10, -28);
+      g.bezierCurveTo(20, -20, 14, -6, 2, -5);
+      g.bezierCurveTo(-10, -3, -20, -3, -22, -12);
+      g.closePath();
+      Fk(g, lin(g, 0, -36, 0, -4, C[3], C[2], C[1]), 1.2);
+      oval(g, 6, -10, 9, 7, C[3], 0.6);
+      for (const [x, a, c] of [
+        [9, -0.5 - k * 0.6, C[1]],
+        [16, -0.12 - k * 0.6, C[2]],
+      ]) {
+        g.save();
+        g.translate(x, -42);
+        g.rotate(a + Math.sin(ph + x) * 0.07);
+        g.beginPath();
+        g.moveTo(-4, 3);
+        g.bezierCurveTo(-9, -16, -5, -34, 0, -36);
+        g.bezierCurveTo(6, -33, 8, -14, 4, 3);
+        g.closePath();
+        Fk(g, c, 1.1);
+        g.fillStyle = "#f4b4a8";
+        g.beginPath();
+        g.ellipse(0, -16, 2.2, 12, 0, 0, TAU);
+        g.fill();
+        g.restore();
+      }
+      oval(g, 16, -34, 14, 12, lin(g, 6, -46, 24, -24, C[3], C[2], C[1]), 1.2);
+      oval(g, 25, -30, 6, 5, C[3], 0.7);
+      g.fillStyle = "#d9705a";
+      g.beginPath();
+      g.ellipse(30, -32, 2.2, 1.7, 0, 0, TAU);
+      g.fill();
+      eyeBig(g, 18, -37, 3.6, 4.6, "#7a4630", 0.5, 0.9);
+      blush(g, 13, -30, 3);
+      g.fillStyle = "#fff";
+      g.fillRect(25, -27, 3.4, 3.6 + k * 2);
+      ink(g, 0.6, 0.5);
+      g.beginPath();
+      g.moveTo(2, -26);
+      g.quadraticCurveTo(12, -18, 24, -23);
+      g.lineTo(22, -17);
+      g.quadraticCurveTo(10, -13, 1, -21);
+      g.closePath();
+      Fk(g, "#c94f42", 1);
+      g.restore();
+      limbInk(g, [8, -10 - hop, 12 + s * 0.6, -2 - hop * 0.2], 5, C[2]);
+    },
+  },
+  /* A beetle in a brass dish cover */
+  beetle: {
+    w: 104,
+    h: 80,
+    ax: 50,
+    ay: 64,
+    draw(g, ph, k) {
+      for (let i = 0; i < 3; i++)
+        for (const o of [0, 1]) {
+          const s = Math.sin(ph + i * 2.1 + o * 3.1) * 5,
+            x = -14 + i * 13;
+          limbInk(g, [x, -10, x + (i - 1) * 5 + s * 0.5, -6, x + (i - 1) * 7 + s, -Math.max(0, s) * 0.4], 3.4, o ? "#6a4a34" : "#8a6244");
+        }
+      g.save();
+      g.translate(k * 8, Math.sin(ph * 2) * 1.1);
+      g.beginPath();
+      g.moveTo(22, -16);
+      g.quadraticCurveTo(36, -22 - k * 8, 44, -36 - k * 6);
+      g.quadraticCurveTo(46, -22, 34, -12);
+      g.closePath();
+      Fk(g, lin(g, 24, -14, 44, -34, "#7a4a30", "#d9a860", "#fff0c4"), 1.2);
+      oval(g, 24, -14, 11, 9, lin(g, 16, -22, 32, -6, "#c98a5a", "#8a5438"), 1.2);
+      eyeBig(g, 28, -17, 3, 3.6, "#d9922e", 0.5, 0.8);
+      g.beginPath();
+      g.moveTo(-27, -8);
+      g.bezierCurveTo(-32, -34, -10, -41, 2, -39);
+      g.bezierCurveTo(18, -37, 24, -20, 21, -8);
+      g.quadraticCurveTo(-2, -2, -27, -8);
+      g.closePath();
+      Fk(g, lin(g, -20, -38, 16, -6, "#fff4c0", "#eebf5e", "#c08a38", "#8a5a28"), 1.4);
+      g.strokeStyle = rgba(INK, 0.55);
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(1, -39);
+      g.quadraticCurveTo(-5, -20, -3, -5);
+      g.stroke();
+      g.fillStyle = "#fffbe0";
+      for (const [x, y] of [
+        [-19, -22],
+        [-13, -31],
+        [10, -30],
+        [15, -18],
+        [-20, -12],
+      ]) {
+        g.beginPath();
+        g.arc(x, y, 1.7, 0, TAU);
+        g.fill();
+        ink(g, 0.6, 0.5);
+      }
+      g.fillStyle = "rgba(255,255,255,.6)";
+      g.beginPath();
+      g.ellipse(-12, -28, 7, 3, -0.6, 0, TAU);
+      g.fill();
+      g.restore();
+    },
+  },
+  /* A mushroom on the run */
+  cap: {
+    w: 96,
+    h: 96,
+    ax: 48,
+    ay: 82,
+    draw(g, ph, k) {
+      const s = Math.sin(ph) * 6,
+        up = Math.abs(Math.sin(ph)) * 3;
+      for (const d of [-1, 1]) oval(g, d * 6 + s * d * 0.7, -2 - Math.max(0, s * d) * 0.5, 6, 3.6, "#c9a078", 1);
+      g.save();
+      g.translate(0, -up);
+      g.rotate(Math.sin(ph) * 0.06 + k * 0.14);
+      g.beginPath();
+      g.moveTo(-12, -30);
+      g.quadraticCurveTo(-17, -6, -11, -3);
+      g.quadraticCurveTo(0, 1, 11, -3);
+      g.quadraticCurveTo(16, -6, 12, -30);
+      g.closePath();
+      Fk(g, lin(g, -12, 0, 13, 0, "#fffaf0", "#f6e4c4", "#d9bc94"), 1.2);
+      eyeBig(g, -2, -16, 3.2, 4.2, "#8a4a3a", 0.4, k);
+      eyeBig(g, 8, -16, 3, 4.2, "#8a4a3a", 0.4, -k);
+      blush(g, -7, -10, 2.8);
+      g.fillStyle = "#7a3a34";
+      g.beginPath();
+      g.ellipse(4, -9, 2 + k * 3, 1.2 + k * 3.6, 0, 0, TAU);
+      g.fill();
+      g.beginPath();
+      g.moveTo(-29, -27);
+      g.bezierCurveTo(-31, -50, -14, -62, 1, -62);
+      g.bezierCurveTo(18, -62, 32, -50, 30, -27);
+      g.quadraticCurveTo(0, -17, -29, -27);
+      g.closePath();
+      Fk(g, lin(g, -18, -60, 20, -24, "#ffb49c", "#e0654e", "#b03c38"), 1.4);
+      g.fillStyle = "#fff6e4";
+      for (const [x, y, r] of [
+        [-15, -42, 5],
+        [4, -51, 6],
+        [18, -38, 4.6],
+        [-3, -33, 3.6],
+        [-22, -30, 2.8],
+      ]) {
+        g.beginPath();
+        g.ellipse(x, y, r, r * 0.8, 0, 0, TAU);
+        g.fill();
+        ink(g, 0.7, 0.35);
+      }
+      g.restore();
+    },
+  },
+  /* Three snowballs and a grudge */
+  snowling: {
+    w: 96,
+    h: 100,
+    ax: 46,
+    ay: 86,
+    draw(g, ph, k) {
+      const s = Math.sin(ph) * 2.4,
+        up = Math.abs(Math.sin(ph)) * 3,
+        W = (y, r) => {
+          const l = g.createRadialGradient(-r * 0.35, y - r * 0.4, 1, 0, y, r * 1.1);
+          l.addColorStop(0, "#ffffff");
+          l.addColorStop(0.55, "#e8f4fc");
+          l.addColorStop(1, "#a4c4e0");
+          return l;
+        };
+      g.translate(0, -up);
+      oval(g, 0, -13, 18, 15, W(-13, 18), 1.2);
+      limbInk(g, [-12, -32, -25, -34 - k * 14, -33, -42 - k * 16], 2.8, "#7a5a44");
+      oval(g, s * 0.6, -33, 13.5, 11.5, W(-33, 13), 1.2);
+      limbInk(g, [12, -32, 24, -38 - k * 18, 30, -48 - k * 20], 2.8, "#7a5a44");
+      if (k > 0.05) oval(g, 31, -53 - k * 20, 5 + k * 2, 5 + k * 2, "#f4fbff", 1);
+      g.save();
+      g.translate(s, -53);
+      oval(g, 0, 0, 12, 11, W(0, 12), 1.2);
+      g.fillStyle = INK;
+      for (const x of [-2, 8]) {
+        g.beginPath();
+        g.ellipse(x, -2, 2, 2.6, 0, 0, TAU);
+        g.fill();
+      }
+      g.strokeStyle = INK;
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(-6, -8);
+      g.lineTo(1, -5);
+      g.moveTo(12, -8);
+      g.lineTo(6, -5);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(3, 0);
+      g.lineTo(16, 3);
+      g.lineTo(3, 4.6);
+      g.closePath();
+      Fk(g, "#f0944a", 1);
+      g.restore();
+      g.beginPath();
+      g.moveTo(-12, -44);
+      g.quadraticCurveTo(0, -37, 13, -44);
+      g.lineTo(12, -38);
+      g.quadraticCurveTo(0, -32, -12, -38);
+      g.closePath();
+      Fk(g, "#5a9ac8", 1);
+      g.beginPath();
+      g.moveTo(-9, -39);
+      g.lineTo(-15 - s, -25);
+      g.lineTo(-7 - s, -26);
+      g.lineTo(-3, -37);
+      g.closePath();
+      Fk(g, "#4a86b4", 1);
+      for (const y of [-31, -20, -11]) {
+        g.fillStyle = INK;
+        g.beginPath();
+        g.arc(5, y, 1.6, 0, TAU);
+        g.fill();
+      }
+    },
+  },
+  /* A white owl that hums before it strikes */
+  owl: {
+    w: 140,
+    h: 108,
+    ax: 70,
+    ay: 96,
+    draw(g, ph, k) {
+      const f = Math.sin(ph * 2) * 0.5 - k * 0.7,
+        y = -52 + Math.sin(ph) * 3;
+      for (const s of [-1, 1]) {
+        g.save();
+        g.translate(s * 13, y - 6);
+        g.rotate(s * (0.15 + f * 0.7));
+        g.beginPath();
+        g.moveTo(0, -7);
+        g.bezierCurveTo(s * 20, -20, s * 42, -13, s * 48, 0);
+        for (let i = 0; i < 5; i++) g.quadraticCurveTo(s * (45 - i * 8), 12 + i * 0.6, s * (39 - i * 8), 7 + i);
+        g.closePath();
+        Fk(g, lin(g, 0, -12, 0, 14, "#ffffff", "#dceaf8", "#9ab8dc"), 1.2);
+        g.strokeStyle = rgba("#7f9cc4", 0.7);
+        g.lineWidth = 1.2;
+        for (let i = 0; i < 4; i++) {
+          g.beginPath();
+          g.moveTo(s * (12 + i * 8), -8);
+          g.lineTo(s * (13 + i * 8), 6);
+          g.stroke();
+        }
+        g.restore();
+      }
+      g.beginPath();
+      g.moveTo(0, y + 32);
+      g.bezierCurveTo(-21, y + 22, -21, y - 16, 0, y - 22);
+      g.bezierCurveTo(21, y - 16, 21, y + 22, 0, y + 32);
+      g.closePath();
+      Fk(g, lin(g, 0, y - 20, 0, y + 30, "#ffffff", "#f0f6fe", "#b4ccea"), 1.2);
+      g.strokeStyle = rgba("#86a4cc", 0.8);
+      g.lineWidth = 1.3;
+      for (let j = 0; j < 3; j++)
+        for (let i = -1; i <= 1; i++) {
+          g.beginPath();
+          g.arc(i * 8, y + 8 + j * 7, 3, 0.2, Math.PI - 0.2);
+          g.stroke();
+        }
+      for (const s of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(s * 6, y - 19);
+        g.lineTo(s * 15, y - 31);
+        g.lineTo(s * 14, y - 14);
+        g.closePath();
+        Fk(g, "#c4d8f0", 1);
+        oval(g, s * 7.4 + 1, y - 7, 8, 8.6, "#fbfdff", 0.9);
+        eyeBig(g, s * 7 + 1, y - 7, 4.6, 5.2, "#ffc23a", 0.2, 0);
+      }
+      g.beginPath();
+      g.moveTo(-2, y - 3);
+      g.lineTo(4, y - 3);
+      g.lineTo(1, y + 4 + k * 3);
+      g.closePath();
+      Fk(g, "#e0a04a", 1);
+    },
+  },
+  /* Empty armour, still on duty */
+  knight: {
+    w: 176,
+    h: 160,
+    ax: 78,
+    ay: 140,
+    draw(g, ph, k) {
+      const s = Math.sin(ph) * 7,
+        up = Math.abs(Math.sin(ph)) * 2,
+        D = ["#241a30", "#443454", "#6f5a86", "#b09cc8"],
+        M = lin(g, -16, -70, 18, -10, D[3], D[2], D[1], D[0]);
+      for (const d of [-1, 1]) {
+        const f = s * d,
+          l = Math.max(0, Math.cos(ph) * d) * 4;
+        limbInk(g, [d * 7, -28, d * 8 + f * 0.4, -15 - l, d * 8 + f, -4 - l], 9, d < 0 ? D[1] : D[2]);
+        oval(g, d * 8 + f + 3, -3 - l, 8.6, 4, d < 0 ? D[1] : D[2], 1.1);
+      }
+      g.translate(0, -up);
+      g.beginPath();
+      g.moveTo(-14, -62);
+      g.quadraticCurveTo(-34 - s * 0.6, -40, -30 - s, -12);
+      g.lineTo(-22 - s, -18);
+      g.lineTo(-17 - s * 0.7, -8);
+      g.quadraticCurveTo(-8, -34, -4, -58);
+      g.closePath();
+      Fk(g, lin(g, 0, -60, 0, -8, "#a83a7a", "#5a1c4a"), 1.2);
+      g.beginPath();
+      g.moveTo(-16, -60);
+      g.quadraticCurveTo(0, -68, 17, -60);
+      g.quadraticCurveTo(17, -36, 11, -26);
+      g.quadraticCurveTo(0, -21, -11, -26);
+      g.quadraticCurveTo(-17, -38, -16, -60);
+      g.closePath();
+      Fk(g, M, 1.4);
+      g.strokeStyle = "#e07ad0";
+      g.lineWidth = 1.8;
+      g.beginPath();
+      g.moveTo(1, -60);
+      g.lineTo(1, -40);
+      g.moveTo(-7, -53);
+      g.lineTo(9, -53);
+      g.stroke();
+      const a = lerp(0.7, -1.9, k) + Math.sin(ph) * 0.08,
+        hx = 19 + Math.cos(a) * 12,
+        hy = -52 + Math.sin(a) * 12;
+      g.save();
+      g.translate(hx, hy);
+      g.rotate(a - 0.35);
+      g.beginPath();
+      g.moveTo(-3, -4);
+      g.lineTo(50, -5.4);
+      g.lineTo(60, 0);
+      g.lineTo(50, 5.4);
+      g.lineTo(-3, 4);
+      g.closePath();
+      Fk(g, lin(g, 0, -5, 0, 5, "#e8d4ff", "#8a6cb0", "#3a2850"), 1.2);
+      g.strokeStyle = "#ff9ae8";
+      g.lineWidth = 1.2;
+      g.beginPath();
+      g.moveTo(4, 0);
+      g.lineTo(48, 0);
+      g.stroke();
+      rr(g, -5, -10, 6, 20, 2);
+      Fk(g, "#d9a04a", 1);
+      g.restore();
+      limbInk(g, [15, -57, hx, hy], 7.4, D[2]);
+      for (const d of [-1, 1]) oval(g, d * 18, -59, 9.6, 8, lin(g, d * 18, -68, d * 18, -50, D[3], D[1]), 1.2, d * 0.3);
+      g.save();
+      g.translate(2, -76 + k * 2);
+      g.beginPath();
+      g.moveTo(-12, 9);
+      g.bezierCurveTo(-16, -10, -8, -18, 1, -18);
+      g.bezierCurveTo(12, -18, 17, -8, 13, 9);
+      g.quadraticCurveTo(1, 14, -12, 9);
+      g.closePath();
+      Fk(g, lin(g, -12, -16, 13, 10, D[3], D[2], D[0]), 1.4);
+      g.fillStyle = "#1a1024";
+      g.beginPath();
+      g.moveTo(-6, -3);
+      g.lineTo(14, -4);
+      g.lineTo(12, 3);
+      g.lineTo(-4, 3);
+      g.closePath();
+      g.fill();
+      for (const x of [0, 9]) {
+        g.fillStyle = "#ff8ae0";
+        g.beginPath();
+        g.ellipse(x, -0.6, 2.6, 1.7 + k, 0, 0, TAU);
+        g.fill();
+        g.fillStyle = "#fff";
+        g.beginPath();
+        g.arc(x, -0.8, 0.9, 0, TAU);
+        g.fill();
+      }
+      for (const d of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(d * 8, -14);
+        g.quadraticCurveTo(d * 16, -22, d * 14, -33);
+        g.quadraticCurveTo(d * 24, -20, d * 13, -6);
+        g.closePath();
+        Fk(g, D[1], 1.1);
+      }
+      g.restore();
+    },
+  },
+  rimewolf: {
+    ...EART.wolf,
+    tint: [
+      ["color", "#6fb0e0", 0.75],
+      ["soft-light", "#ffffff", 0.7],
+    ],
+  },
+  icegolem: {
+    ...EART.golem,
+    tint: [
+      ["color", "#78bce8", 0.85],
+      ["soft-light", "#ffffff", 0.55],
+    ],
+  },
+  hound: {
+    ...EART.wolf,
+    tint: [
+      ["color", "#8a2850", 0.8],
+      ["multiply", "#8a6a94", 0.75],
+    ],
+  },
+  seer: {
+    ...EART.stalker,
+    tint: [
+      ["color", "#c83a88", 0.75],
+      ["multiply", "#a88ab0", 0.45],
+    ],
+  },
+  colossus: {
+    ...EART.brute,
+    tint: [
+      ["color", "#7a4ac8", 0.9],
+      ["multiply", "#8a78a8", 0.7],
+    ],
+  },
+});
+Object.assign(EGLOW, {
+  rimewolf: [[28.6, -40, 8, "#a8ecff"]],
+  icegolem: [
+    [1, -60, 20, "#a8ecff"],
+    [2, -97, 8, "#dff8ff"],
+    [14, -97, 8, "#dff8ff"],
+  ],
+  hound: [[28.6, -40, 10, "#ff4a7a"]],
+  seer: [
+    [0.8, -63, 8, "#ff7ac8"],
+    [9.2, -63, 8, "#ff7ac8"],
+  ],
+  colossus: [
+    [1, -60, 20, "#c88aff"],
+    [2, -97, 8, "#e8c0ff"],
+    [14, -97, 8, "#e8c0ff"],
+  ],
+  knight: [
+    [2, -76, 7, "#ff8ae0"],
+    [11, -76, 7, "#ff8ae0"],
+  ],
+  owl: [
+    [-6, -60, 7, "#ffd870"],
+    [8, -60, 7, "#ffd870"],
+  ],
+  puff: [[0, -16, 14, "#c8f0ff"]],
+});
+/* Scenery in winter white and in black glass. */
+const reDress = (from, steps, o = {}) => ({
+  ...PROP[from],
+  make(v) {
+    const a = PROP[from].make(v);
+    return { ...a, base: tinted(a.base, steps), ...(a.tops ? { tops: a.tops.map((t) => ({ ...t, s: tinted(t.s, steps) })) } : {}), ...o };
+  },
+});
+Object.assign(PROP, {
+  snowpine: reDress("pine", [
+    ["color", "#8fb4d0", 0.55],
+    ["screen", "#a8c4dc", 0.5],
+  ]),
+  snowrock: reDress("rock", [
+    ["color", "#90b0d0", 0.6],
+    ["screen", "#90a8c0", 0.45],
+  ]),
+  icespire: reDress(
+    "crystal",
+    [
+      ["color", "#78c0ec", 0.8],
+      ["soft-light", "#ffffff", 0.5],
+    ],
+    { glow: [0, -40, 46, "#d8f4ff", 0.24] }
+  ),
+  darkspire: reDress(
+    "spire",
+    [
+      ["color", "#5a3a80", 0.85],
+      ["multiply", "#7a6890", 0.7],
+    ],
+    { glow: [0, -30, 44, "#d07aff", 0.24] }
+  ),
+  darkcrystal: reDress(
+    "crystal",
+    [
+      ["color", "#c02a90", 0.75],
+      ["multiply", "#a080b0", 0.45],
+    ],
+    { glow: [0, -40, 50, "#ff7ac8", 0.3] }
+  ),
+});
 
 /* ---- Icons: drawn at 64 units, cached as data URLs for the React UI ---- */
 const ICON_BG = {
@@ -10447,10 +11902,17 @@ const itemIcon = (it) => iconUrl(itemIconKey(it), RARITY[it.rar].color);
    The same field drives collision, the painted cliffs and the minimap, so what
    you see is always what you bump into.
    ========================================================================== */
+/* Positions travel over the network as numbers up to 9000, so the world stays well inside that. */
 const HUB_R = 620,
-  WORLD_R = 4500,
+  WORLD_R = 6600,
+  ROAD_END = 5600,
+  LAIR_R = 5450,
+  FAR_R = 3700,
   CLIFF = 84;
-const PHASE = { woods: 0.4, ash: 2.1, cavern: 4.4 };
+const PHASE = { fields: 5.2, woods: 0.4, ash: 2.1, cavern: 4.4, frost: 1.2, obsid: 3.4 };
+/* Which of the three first biomes a new zone borrows scenery and light rules from. */
+const KIN = { hub: "woods", fields: "woods", woods: "woods", ash: "ash", obsid: "ash", cavern: "cavern", frost: "cavern" },
+  BIOMES = ["hub", ...ZONE_KEYS];
 const zoneAng = (z, r) => ZONES[z].ang + 0.15 * Math.sin(r * 0.00165 + PHASE[z]) + 0.05 * Math.sin(r * 0.0046 + PHASE[z] * 2);
 const onRoad = (z, r, off = 0) => {
   const a = zoneAng(z, r) + off / r;
@@ -10464,6 +11926,39 @@ const segDist = (x, y, a, b) => {
   return hyp(x - a[0] - dx * t, y - a[1] - dy * t);
 };
 const TINT = {
+  fields: {
+    g: [
+      [148, 164, 88],
+      [188, 192, 104],
+      [228, 216, 138],
+    ],
+    d: [224, 200, 146],
+    amb: [1, 1, 0.95],
+    fog: "#fff4c4",
+    mote: "#fff0a8",
+  },
+  frost: {
+    g: [
+      [150, 174, 200],
+      [190, 210, 226],
+      [234, 244, 250],
+    ],
+    d: [206, 214, 226],
+    amb: [0.95, 0.99, 1.04],
+    fog: "#eef8ff",
+    mote: "#ffffff",
+  },
+  obsid: {
+    g: [
+      [86, 74, 104],
+      [112, 96, 130],
+      [146, 124, 158],
+    ],
+    d: [150, 130, 152],
+    amb: [0.92, 0.84, 0.96],
+    fog: "#d8b8f0",
+    mote: "#ffb0d8",
+  },
   woods: {
     g: [
       [122, 146, 96],
@@ -10522,6 +12017,9 @@ const TINT = {
 };
 /* Road and plaza stone by region: shades, then grout. */
 const COBBLE = {
+  fields: ["#e6d6a8", "#f2e6c0", "#d6c492", "#eadcb4"],
+  frost: ["#dce6f0", "#eef4fa", "#c6d4e2", "#e2ecf4"],
+  obsid: ["#9a86aa", "#b29cc0", "#84709a", "#a48eb4"],
   woods: ["#d8cdb0", "#e6dcc2", "#c9bd9f", "#dcd3bd"],
   hub: ["#e4d9bd", "#f1e8d0", "#d3c6a6", "#e9dcc6"],
   ash: ["#e8cba0", "#f3ddb6", "#d6b184", "#e6c6a4"],
@@ -10530,7 +12028,7 @@ const COBBLE = {
 };
 
 class World {
-  constructor(kind, seed, res) {
+  constructor(kind, seed, res, theme) {
     this.kind = kind;
     this.seed = seed || 1337;
     this.res = res || 1;
@@ -10538,32 +12036,37 @@ class World {
     this.chunks = new Map();
     this.ground = new Map();
     this.cells = new Map();
-    this.w = { hub: 0, woods: 0, ash: 0, cavern: 0, rift: 0 };
+    this.w = { rift: 0 };
+    for (const b of BIOMES) this.w[b] = 0;
     this.feats = [];
     this.rooms = [];
     this.links = [];
     if (kind === "reach") this.layoutReach();
-    else this.layoutRift();
+    else this.layoutRift(theme);
   }
   /* ---- layout ---- */
   layoutReach() {
     this.boss = {};
     this.way = { hub: { x: 0, y: 150 } };
     for (const z of ZONE_KEYS) {
-      this.boss[z] = onRoad(z, 3850);
+      this.boss[z] = onRoad(z, LAIR_R);
       this.way[z] = onRoad(z, 1250, 95);
+      this.way[z + "2"] = onRoad(z, FAR_R, -105);
     }
+    this.gates = DUNGEONS.map((d) => ({ id: d.id, ...onRoad(d.at[0], d.at[1], 120) }));
     const q = seeded(this.seed + 5);
     let guard = 0;
-    while (this.feats.length < 34 && guard++ < 600) {
-      const z = ZONE_KEYS[this.feats.length % 3],
-        r = 1000 + q() * 3300,
-        a = ZONES[z].ang + (q() - 0.5) * 1.75,
+    const calm = (x, y) =>
+      this.roadDist(x, y) > 330 && [...Object.values(this.way), ...this.gates].every((p) => hyp(x - p.x, y - p.y) > 420);
+    while (this.feats.length < 78 && guard++ < 1800) {
+      const z = ZONE_KEYS[this.feats.length % ZONE_KEYS.length],
+        r = 1000 + q() * 5200,
+        a = ZONES[z].ang + (q() - 0.5) * 1.15,
         x = Math.cos(a) * r,
         y = Math.sin(a) * r;
-      if (this.roadDist(x, y) < 330 || hyp(x - this.boss[z].x, y - this.boss[z].y) < 760 || hyp(x - this.way[z].x, y - this.way[z].y) < 420)
-        continue;
-      const kindOf = z === "woods" ? (q() < 0.62 ? "pond" : "chasm") : z === "ash" ? (q() < 0.7 ? "lava" : "chasm") : "chasm";
+      if (this.zoneAt(x, y) !== z || !calm(x, y) || hyp(x - this.boss[z].x, y - this.boss[z].y) < 760) continue;
+      const kindOf =
+        KIN[z] === "woods" || z === "frost" ? (q() < 0.62 ? "pond" : "chasm") : KIN[z] === "ash" ? (q() < 0.7 ? "lava" : "chasm") : "chasm";
       const pts = [];
       let px = x,
         py = y,
@@ -10587,14 +12090,14 @@ class World {
     this.fixed = [];
     const F = (b, x, y, o) => this.fixed.push({ b, x, y, ...o });
     F("shrine", 0, 0);
-    F("forge", -400, -128);
-    F("anvil", -300, -72);
-    F("shop", 418, -140);
+    F("forge", -470, -10);
+    F("anvil", -372, 44);
+    F("shop", 452, -88);
     F("board", 190, -322);
     F("portal", 40, 452);
-    F("house", -270, -400);
-    F("house", 470, -420, { flip: 1 });
-    F("house", -560, 60);
+    F("house", -262, -420);
+    F("house", 300, -500, { flip: 1 });
+    F("house", -600, 145);
     const P = (t, x, y, v = 0, flip) => this.fixed.push({ t, v, x, y, flip });
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * TAU + 0.12,
@@ -10606,10 +12109,10 @@ class World {
     P("brazier", 150, 452);
     P("pillar", -118, 520, 1);
     P("pillar", 198, 518, 0);
-    P("crate", -500, -60, 0);
-    P("crate", -470, -20, 1);
-    P("crate", 322, -92, 1);
-    P("crate", 520, -92, 0);
+    P("crate", -560, 40, 0);
+    P("crate", -540, 80, 1);
+    P("crate", 372, -52, 1);
+    P("crate", 548, -40, 0);
     P("banner", -120, -300, 0);
     P("banner", 90, -340, 1);
     P("banner", -330, 120, 2);
@@ -10625,13 +12128,13 @@ class World {
       for (const s of [-1, 1])
         for (const r of [690, 980]) {
           const p = onRoad(z, r, s * 74);
-          P(z === "ash" ? "brazier" : "lantern", p.x, p.y, 0, s > 0);
+          P(KIN[z] === "ash" ? "brazier" : "lantern", p.x, p.y, 0, s > 0);
         }
       const b = this.boss[z];
       for (let i = 0; i < 9; i++) {
         const a = (i / 9) * TAU + 0.3;
         P(
-          i % 3 === 0 ? "brazier" : z === "woods" ? "monolith" : z === "ash" ? "spire" : "crystal",
+          i % 3 === 0 ? "brazier" : KIN[z] === "woods" ? "monolith" : KIN[z] === "ash" ? "spire" : "crystal",
           b.x + Math.cos(a) * 400,
           b.y + Math.sin(a) * 400,
           i % 2
@@ -10642,7 +12145,39 @@ class World {
       P("lantern", w.x - 50, w.y + 8, 0);
       P("planter", w.x + 84, w.y + 2, 0);
       P("planter", w.x + 8, w.y - 34, 1);
+      F("board", w.x - 150, w.y - 30);
+      const f = this.way[z + "2"];
+      P("goddess", f.x + 46, f.y - 20, 0);
+      P("lantern", f.x - 50, f.y + 8, 0);
+      P("banner", f.x + 96, f.y, 1);
     }
+    for (const d of this.gates) {
+      P("pillar", d.x - 78, d.y + 8, 0);
+      P("pillar", d.x + 78, d.y + 8, 1);
+      P("brazier", d.x - 120, d.y + 40);
+      P("brazier", d.x + 120, d.y + 40);
+    }
+    /* One-time treasure chests: off the road, on firm ground, spread along each zone. The same places for everyone. */
+    this.mapChests = [];
+    const cq = seeded(this.seed + 77);
+    for (const z of ZONE_KEYS)
+      for (let i = 0; i < CHESTS; i++)
+        for (let n = 0; n < 400; n++) {
+          const r = 1500 + ((i + cq()) / CHESTS) * 4300,
+            a = zoneAng(z, r) + ((cq() < 0.5 ? -1 : 1) * (240 + cq() * 620)) / r,
+            x = Math.cos(a) * r,
+            y = Math.sin(a) * r;
+          if (
+            this.zoneAt(x, y) !== z ||
+            this.solid(x, y) < 110 ||
+            !this.reachable(x, y) ||
+            hyp(x - this.boss[z].x, y - this.boss[z].y) < 640 ||
+            this.mapChests.some((o) => hyp(o.x - x, o.y - y) < 420)
+          )
+            continue;
+          this.mapChests.push({ map: z + "." + i, zone: z, x, y });
+          break;
+        }
     /* town dressing and wayside ruins */
     P("arch", onRoad("cavern", 812).x, onRoad("cavern", 812).y, 0);
     for (const [x, y, v] of [
@@ -10653,25 +12188,20 @@ class World {
       [252, -262, 0],
       [-92, 398, 1],
       [172, 398, 0],
-      [-404, -40, 0],
-      [330, -44, 1],
+      [330, -20, 1],
     ])
       P("planter", x, y, v);
     for (const [x, y] of [
-      [-168, -372],
-      [-372, -372],
-      [572, -392],
-      [366, -392],
-      [-456, 90],
-      [-664, 92],
+      [-160, -392],
+      [-364, -392],
+      [402, -472],
       [-212, 470],
       [-118, 566],
-      [300, 470],
     ])
       P("fence", x, y);
     for (const z of ZONE_KEYS) {
       const p = onRoad(z, 610, z === "cavern" ? 92 : -92);
-      P("sign", p.x, p.y, 0, z === "woods");
+      P("sign", p.x, p.y, 0, p.x < 0);
     }
     for (const [z, rr0, off, f] of [
       ["woods", 1720, 210, 0],
@@ -10683,6 +12213,17 @@ class World {
       ["woods", 3260, 220, 0],
       ["ash", 3300, -220, 0],
       ["cavern", 3300, 220, 1],
+      ["fields", 1800, -220, 0],
+      ["fields", 4300, 230, 1],
+      ["woods", 4600, 230, 0],
+      ["cavern", 4600, -230, 1],
+      ["ash", 4600, 220, 0],
+      ["frost", 1750, 230, 0],
+      ["frost", 3000, -240, 1],
+      ["frost", 4500, 230, 0],
+      ["obsid", 1700, -210, 1],
+      ["obsid", 3000, 230, 0],
+      ["obsid", 4500, -230, 1],
     ]) {
       const p = onRoad(z, rr0, off);
       if (this.solid(p.x, p.y) > 130) {
@@ -10692,20 +12233,47 @@ class World {
       }
     }
     this.npcs = [
-      { id: "smith", look: "smith", name: "Brannoc", role: "Blacksmith", x: -346, y: -56 },
-      { id: "merchant", look: "merchant", name: "Sefa", role: "Merchant", x: 418, y: -104 },
+      { id: "smith", look: "smith", name: "Brannoc", role: "Blacksmith", x: -416, y: 62 },
+      { id: "merchant", look: "merchant", name: "Sefa", role: "Merchant", x: 452, y: -52 },
       { id: "board", x: 190, y: -290, name: "Quest Board", role: "Bounties", obj: true, look: "keeper", kx: 244, ky: -286 },
       { id: "portal", x: 40, y: 490, name: "Mythic Rift", role: "Portal", obj: true },
+      { id: "kafra", z: "hub", look: "kafra", name: "Kafra Wren", role: "Warp Service", x: 118, y: -212 },
     ];
+    for (const z of ZONE_KEYS) {
+      const w = this.way[z],
+        n = { fields: "Pim", woods: "Tamsy", cavern: "Odile", ash: "Berrin", frost: "Yuki", obsid: "Sable" }[z];
+      this.npcs.push(
+        { id: "kafra", z, look: "kafra", name: "Kafra " + n, role: "Warp Service", x: w.x - 66, y: w.y + 48 },
+        { id: "zboard", z, x: w.x - 150, y: w.y + 4, name: "Bounty Board", role: ZONES[z].name, obj: true }
+      );
+    }
+    for (const d of this.gates)
+      this.npcs.push({
+        id: "dgate",
+        d: d.id,
+        x: d.x,
+        y: d.y + 34,
+        name: dungeonBy(d.id).name,
+        role: `Dungeon, Lv ${dungeonBy(d.id).lv}`,
+        obj: true,
+      });
     this.spawn = { x: 0, y: 120 };
   }
-  layoutRift() {
+  /* Is there open ground from here to the road? Chests must never sit on an island. */
+  reachable(x, y) {
+    const r = hyp(x, y),
+      z = this.zoneAt(x, y),
+      p = onRoad(z, Math.min(r, ROAD_END));
+    for (let i = 1; i < 40; i++) if (this.solid(lerp(x, p.x, i / 40), lerp(y, p.y, i / 40)) < 26) return false;
+    return true;
+  }
+  layoutRift(theme) {
     const q = seeded(this.seed);
     let x = 0,
       y = 0,
       a = -Math.PI / 2 + (q() - 0.5) * 0.7;
     const N = 6;
-    this.theme = pick(ZONE_KEYS, q);
+    this.theme = theme || pick(ZONE_KEYS, q);
     for (let i = 0; i <= N; i++) {
       const last = i === N,
         r = last ? 430 : i === 0 ? 210 : 270 + q() * 80;
@@ -10731,9 +12299,9 @@ class World {
           i % 2
             ? "brazier"
             : pick(
-                this.theme === "woods"
+                KIN[this.theme] === "woods"
                   ? ["monolith", "pillar", "shroom"]
-                  : this.theme === "ash"
+                  : KIN[this.theme] === "ash"
                     ? ["spire", "obsidian", "pillar"]
                     : ["crystal", "pillar", "crystal"],
                 q
@@ -10767,7 +12335,7 @@ class World {
     let m = 1e9;
     const a = Math.atan2(y, x);
     for (const z of ZONE_KEYS) m = Math.min(m, Math.abs(angDiff(a, zoneAng(z, r))) * r);
-    return r > 3950 ? Math.max(m, r - 3950) : m;
+    return r > ROAD_END ? Math.max(m, r - ROAD_END) : m;
   }
   featDist(f, x, y) {
     let m = 1e9;
@@ -10815,7 +12383,8 @@ class World {
     return s;
   }
   biome(x, y, out = this.w) {
-    out.hub = out.woods = out.ash = out.cavern = out.rift = 0;
+    for (const b of BIOMES) out[b] = 0;
+    out.rift = 0;
     if (this.kind === "rift") {
       out.rift = 1;
       return out;
@@ -10865,8 +12434,8 @@ class World {
   }
   levelAt(x, y, pl) {
     const z = ZONES[this.zoneAt(x, y)],
-      t = clamp((hyp(x, y) - HUB_R) / 3300, 0, 1),
-      base = lerp(z.min, (z.soft || z.max) - 1, t);
+      t = clamp((hyp(x, y) - HUB_R) / (LAIR_R - HUB_R), 0, 1),
+      base = lerp(z.min, z.max - 1, t);
     return clamp(Math.round(Math.max(base, pl + irnd(-1, 1))), 1, z.max);
   }
 
@@ -10924,7 +12493,9 @@ class World {
           hyp(x, y) < HUB_R + 330 ||
           this.solid(x, y) < 90 ||
           hyp(x - this.boss[z].x, y - this.boss[z].y) < 620 ||
-          hyp(x - this.way[z].x, y - this.way[z].y) < 260
+          hyp(x - this.way[z].x, y - this.way[z].y) < 260 ||
+          hyp(x - this.way[z + "2"].x, y - this.way[z + "2"].y) < 260 ||
+          this.gates.some((d) => hyp(x - d.x, y - d.y) < 260)
         )
           continue;
         c.camp = { x, y, z, n: 3 + Math.floor(q() * 3), mobs: null, until: 0, seed: Math.floor(q() * 1e6) };
@@ -10940,7 +12511,7 @@ class World {
         c.nodes.push({
           x,
           y,
-          kind: (this.zoneAt(x, y) === "woods" ? q() < 0.68 : q() < 0.36) ? "herb" : "ore",
+          kind: (KIN[this.zoneAt(x, y)] === "woods" ? q() < 0.68 : q() < 0.36) ? "herb" : "ore",
           ready: 0,
           id: key + ":" + i,
         });
@@ -10962,9 +12533,24 @@ class World {
       if (s < 34 || rd < 62) continue;
       const z = this.zoneAt(x, y);
       this.biome(x, y, W);
-      if (hyp(x - this.boss[z].x, y - this.boss[z].y) < 470 || hyp(x - this.way[z].x, y - this.way[z].y) < 90) continue;
-      const bz = q() < W.woods + W.hub ? "woods" : q() < W.ash / (W.ash + W.cavern + 1e-6) ? "ash" : "cavern",
-        dens = fbm(x * 0.0022, y * 0.0022, 61, 2),
+      if (
+        hyp(x - this.boss[z].x, y - this.boss[z].y) < 470 ||
+        hyp(x - this.way[z].x, y - this.way[z].y) < 200 ||
+        hyp(x - this.way[z + "2"].x, y - this.way[z + "2"].y) < 120 ||
+        this.gates.some((d) => hyp(x - d.x, y - d.y) < 170) ||
+        this.mapChests.some((o) => hyp(x - o.x, y - o.y) < 80)
+      )
+        continue;
+      let roll = q(),
+        bz = "woods";
+      for (const b of BIOMES) {
+        roll -= W[b];
+        if (roll <= 0) {
+          bz = b === "hub" ? "woods" : b;
+          break;
+        }
+      }
+      const dens = fbm(x * 0.0022, y * 0.0022, 61, 2),
         u = q();
       let t;
       if (bz === "woods")
@@ -10986,8 +12572,28 @@ class World {
                         : u < 0.965
                           ? "monolith"
                           : "bush";
+      else if (bz === "fields")
+        t =
+          u < 0.12 * (0.4 + dens) + 0.03
+            ? "oak"
+            : u < 0.42
+              ? "bush"
+              : u < 0.56
+                ? "rock"
+                : u < 0.64
+                  ? "log"
+                  : u < 0.7
+                    ? "shroom"
+                    : u < 0.74
+                      ? "pine"
+                      : null;
+      else if (bz === "frost")
+        t = u < 0.44 ? "snowpine" : u < 0.62 ? "snowrock" : u < 0.8 ? "icespire" : u < 0.88 ? "deadtree" : "icespire";
+      else if (bz === "obsid")
+        t = u < 0.32 ? "darkspire" : u < 0.62 ? "obsidian" : u < 0.76 ? "ribs" : u < 0.88 ? "darkcrystal" : "charred";
       else if (bz === "ash") t = u < 0.3 ? "charred" : u < 0.56 ? "spire" : u < 0.74 ? "lavarock" : u < 0.93 ? "obsidian" : "ribs";
       else t = u < 0.36 ? "crystal" : u < 0.58 ? "stalag" : u < 0.76 ? "bigshroom" : u < 0.88 ? "geode" : "crystal";
+      if (!t) continue;
       const rad = PROP[t].tall ? (t === "oak" ? 76 : 58) : 30;
       if (!free(x, y, rad)) continue;
       if (put.length > 9 + dens * 7) break;
@@ -11137,7 +12743,7 @@ class World {
       id = g.createImageData(n, n),
       px = id.data,
       B = {},
-      kinds = this.kind === "rift" ? ["rift"] : ["hub", "woods", "ash", "cavern"],
+      kinds = this.kind === "rift" ? ["rift"] : BIOMES,
       th = this.kind === "rift" ? TINT[this.theme] : null;
     for (let j = 0; j < n; j++) {
       if (j % 6 === 5) yield;
@@ -11247,7 +12853,16 @@ class World {
       const cl = mkCanvas(W, H),
         cg = cl.getContext("2d"),
         z = this.kind === "rift" ? "rift" : this.zoneAt(X + 256, Y + 256),
-        T0 = { woods: [168, 142, 108], hub: [168, 142, 108], ash: [190, 124, 88], cavern: [150, 134, 180], rift: [168, 144, 184] }[z],
+        T0 = {
+          fields: [184, 156, 104],
+          frost: [160, 182, 206],
+          obsid: [104, 86, 124],
+          woods: [168, 142, 108],
+          hub: [168, 142, 108],
+          ash: [190, 124, 88],
+          cavern: [150, 134, 180],
+          rift: [168, 144, 184],
+        }[z],
         bands = 15,
         tn = mkCanvas(W, H + off + Math.ceil(8 * rs)),
         tg = tn.getContext("2d");
@@ -11371,7 +12986,7 @@ class World {
         this.biome(x, y, B);
         let b = "woods",
           t = h2;
-        for (const z of ["hub", "woods", "ash", "cavern"]) {
+        for (const z of BIOMES) {
           t -= B[z];
           if (t <= 0) {
             b = z;
@@ -11402,7 +13017,7 @@ class World {
           g.closePath();
         };
         path(1.1, 0.8, 1.9);
-        g.fillStyle = rgba(b === "cavern" ? "#6f5f96" : "#8d7452", 0.5);
+        g.fillStyle = rgba(KIN[b] === "cavern" || b === "obsid" ? "#6f5f96" : "#8d7452", 0.5);
         g.fill();
         path(1, 0, 0);
         g.fillStyle = C[Math.floor(h3 * 4)];
@@ -11556,7 +13171,7 @@ class World {
     for (let j = Math.floor(Y / S) - 2; j <= Math.floor((Y + CHUNK) / S) + 1; j++)
       for (let i = Math.floor(X / S) - 2; i <= Math.floor((X + CHUNK) / S) + 1; i++) {
         this.biome((i + 1) * S, (j + 1) * S, B);
-        const w = B.ash + B.cavern;
+        const w = B.ash + B.cavern + B.obsid + B.frost * 0.6;
         if (w < 0.25) continue;
         const a = P(i, j),
           b = P(i + 1, j),
@@ -11572,7 +13187,7 @@ class World {
         g.strokeStyle = rgba(INK, 0.26);
         g.lineWidth = 1.3 + h * 1.3;
         g.stroke();
-        g.strokeStyle = B.cavern > B.ash ? "rgba(255,250,255,.45)" : "rgba(255,244,214,.42)";
+        g.strokeStyle = B.cavern + B.frost > B.ash + B.obsid ? "rgba(255,250,255,.45)" : "rgba(255,244,214,.42)";
         g.lineWidth = 1.4;
         g.beginPath();
         g.moveTo(d[0] + 2, d[1] - 1);
@@ -11699,7 +13314,7 @@ class World {
           let b = this.kind === "rift" ? this.theme : null;
           if (!b) {
             let t = w;
-            for (const z of ["hub", "woods", "ash", "cavern"]) {
+            for (const z of BIOMES) {
               t -= B[z];
               if (t <= 0) {
                 b = z;
@@ -11708,6 +13323,8 @@ class World {
             }
             b = b || "woods";
           }
+          const b0 = b;
+          b = b === "hub" ? b : KIN[b];
           const rd = this.kind === "rift" ? 999 : this.roadDist(x, y),
             r = hyp(x, y);
           if (b === "hub" && (r < 330 || rd < 34)) {
@@ -11717,7 +13334,37 @@ class World {
           const q2 = seeded(sd),
             sy = y * TILT;
           if (rd < 40) {
-            if (u < 0.5) pebble(g, x, sy, 1.5 + v * 3.4, q2, b);
+            if (u < 0.5) pebble(g, x, sy, 1.5 + v * 3.4, q2, b0);
+            continue;
+          }
+          if (b0 === "frost") {
+            if (u < 0.42) {
+              g.fillStyle = `rgba(255,255,255,${0.35 + v * 0.4})`;
+              g.beginPath();
+              g.ellipse(x, sy, 8 + v * 20, 3 + v * 6, 0, 0, TAU);
+              g.fill();
+            } else if (u < 0.56) shardlet(g, x, sy, q2);
+            else if (u < 0.72) pebble(g, x, sy, 2 + v * 4, q2, b0);
+            continue;
+          }
+          if (b0 === "obsid") {
+            if (u < 0.2) crack(g, x, y, q2, v < 0.5 ? "#d07aff" : "#ff7ab8", v < 0.8);
+            else if (u < 0.5) pebble(g, x, sy, 2 + v * 5, q2, b0);
+            else if (u < 0.6) tuft(g, x, sy, q2, 3);
+            continue;
+          }
+          if (b0 === "fields" && u > 0.5) {
+            if (u < 0.72) {
+              g.strokeStyle = v < 0.5 ? "#d9b04a" : "#eccb6a";
+              g.lineWidth = 1.3;
+              for (let e = 0; e < 5; e++) {
+                const hx = x + (e - 2) * 3.2;
+                g.beginPath();
+                g.moveTo(hx, sy);
+                g.quadraticCurveTo(hx + 1, sy - 8, hx + 3, sy - 13 - w * 4);
+                g.stroke();
+              }
+            } else flower(g, x, sy, q2, hash2(i, j, 516));
             continue;
           }
           if (b === "woods" || b === "hub") {
@@ -11798,9 +13445,9 @@ class World {
         const n = fbm(x * 0.0016, y * 0.0016, 31, 3),
           k = clamp(0.5 + (n - 0.5) * 1.15, 0, 0.99) * 2,
           a = Math.min(1, Math.floor(k));
-        for (const b of ["hub", "woods", "ash", "cavern"])
-          for (let ch = 0; ch < 3; ch++) c[ch] += lerp(TINT[b].g[a][ch], TINT[b].g[a + 1][ch], k - a) * B[b] * 1.12;
-        if (liq < 0) c = this.zoneAt(x, y) === "ash" ? [250, 172, 92] : [116, 176, 186];
+        for (const b of BIOMES)
+          if (B[b] > 0) for (let ch = 0; ch < 3; ch++) c[ch] += lerp(TINT[b].g[a][ch], TINT[b].g[a + 1][ch], k - a) * B[b] * 1.12;
+        if (liq < 0) c = KIN[this.zoneAt(x, y)] === "ash" ? [250, 172, 92] : [116, 176, 186];
         else if (rd < 42 || hyp(x, y) < 300) c = c.map((v, ch) => lerp(v, [246, 234, 206][ch], 0.72));
         const e = 0.72 + 0.28 * smooth(0, 110, l);
         d[o] = c[0] * e;
@@ -11914,7 +13561,15 @@ const leaf = (g, x, y, q, k = 0) => {
   }
   g.globalAlpha = 1;
 };
-const PEB = { woods: ["#b7ab94", "#e4dac2"], hub: ["#c4b799", "#f0e6cc"], ash: ["#b57a56", "#e8b98a"], cavern: ["#9a8fbe", "#ddd4ec"] };
+const PEB = {
+  fields: ["#c9b88c", "#f0e4c0"],
+  frost: ["#b0c4d8", "#f0f8ff"],
+  obsid: ["#5f4e74", "#a890c0"],
+  woods: ["#b7ab94", "#e4dac2"],
+  hub: ["#c4b799", "#f0e6cc"],
+  ash: ["#b57a56", "#e8b98a"],
+  cavern: ["#9a8fbe", "#ddd4ec"],
+};
 const pebble = (g, x, y, r, q, b) => {
   const P = PEB[b] || PEB.woods;
   g.fillStyle = rgba(SHADE, 0.32);
@@ -12322,6 +13977,7 @@ const DEFAULT_SETTINGS = {
   blur: REDUCED_MOTION ? 0 : 50,
   fps: 60,
   showFps: false,
+  aura: true,
   forceTouch: false,
   shake: REDUCED_MOTION ? 25 : 100,
   master: 70,
@@ -12430,6 +14086,7 @@ class Game {
       path: new Signal(null),
       pinv: new Signal(null),
       pchat: new Signal([]),
+      offer: new Signal(null),
     };
     this.path = null;
     this.farm = null;
@@ -12530,6 +14187,7 @@ class Game {
     this.sig.ver.bump();
   }
   persist(urgent) {
+    if (this.c) this.c.mk = { lv: this.c.level, job: this.c.job || 0, jl: this.c.jlv };
     if (this.c && this.sig.screen.v === "game") this.saves.touch(this.c, urgent);
   }
 
@@ -12660,8 +14318,8 @@ class Game {
       state: "idle",
       st: 0,
       inv: 0,
-      cds: Array(10).fill(0),
-      cdm: Array(10).fill(1),
+      cds: Array(11).fill(0),
+      cdm: Array(11).fill(1),
       gcd: 0,
       gcdm: 1,
       charges: 2,
@@ -12716,6 +14374,11 @@ class Game {
     if (B.shrine) {
       b.speed += 12;
     }
+    if (B.charge) {
+      b.dmg += this.chargeK || 20;
+      b.haste += 12;
+    }
+    if (B.aegis) b.guard = this.aegisK || 25;
     const old = this.s ? this.s.hp : 0;
     this.s = computeStats(this.c, b);
     if (this.gm.speed !== 1) this.s.speed *= this.gm.speed;
@@ -12802,6 +14465,7 @@ class Game {
       this.gmTick();
       this.farmTick();
       this.partyTick();
+      this.offerTick();
     }
     if (this.tick % 9 === 0) this.scan();
     this.chatter(dt);
@@ -13990,6 +15654,12 @@ class Game {
       this.elT = this.time;
       F.text(e.x, e.y, (e.h || 40) + 26, em > 1 ? "Weak point" : "Resisted", "info");
     }
+    /* Far above your level, some blows simply miss. */
+    const gap = e.level - this.c.level - 6;
+    if (gap > 0 && !o.quiet && chance(Math.min(0.4, gap * 0.04))) {
+      F.text(e.x, e.y, (e.h || 40) + 10, "Miss", "info");
+      return;
+    }
     let v = s.power * o.c * rnd(0.93, 1.07) * m * (1 - (e.armor || 0));
     if (crit) v *= cm;
     v = Math.max(1, Math.round(v));
@@ -14097,7 +15767,13 @@ class Game {
       e.hp = Math.max(1, e.hp - v);
     } else {
       if (this.net.mp) this.net.addPart(e, this.net.id);
-      e.hp -= v;
+      const g0 = e.guard > 0 ? Math.min(e.guard, v) : 0;
+      if (g0) {
+        e.guard -= g0;
+        if (e.guard <= 0) this.guardDown(e);
+      }
+      this.dgHurt(e, v - g0);
+      e.hp -= v - g0;
     }
     if (!o.tickd) e.flash = 0.12;
     e.tagged = true;
@@ -14213,6 +15889,7 @@ class Game {
     this.drop(e, part);
     this.quest("kill", e.type, e.zone);
     if (e.elite && !e.boss) this.quest("bounty", "elite", e.zone);
+    if (e.rare) this.quest("mini", "any", e.zone);
     if (e.boss) this.bossDown(e);
     if (e.id === this.tid) this.setTarget(null);
     this.persist(e.boss || e.elite);
@@ -14445,6 +16122,7 @@ Object.assign(Game.prototype, {
       blood: def.blood,
       zone: o.zone || def.zone,
       camp: o.camp || null,
+      armor: def.df || 0,
       heavy: def.hp > 2 || el,
       born: this.time,
       pack: o.pack,
@@ -14537,7 +16215,7 @@ Object.assign(Game.prototype, {
             e.st = 0;
             e.wt = rnd(1.4, 4);
             const a = R() * TAU,
-              r = rnd(0, 80);
+              r = rnd(0, e.rare ? 420 : 80);
             e.wx = e.sx + Math.cos(a) * r;
             e.wy = e.sy + Math.sin(a) * r;
           }
@@ -14668,7 +16346,29 @@ Object.assign(Game.prototype, {
     if (d2(e.x, e.y, this.p.x, this.p.y) < 640 * 640) this.sfx("telegraph", e);
     return t;
   },
+  /* Named monsters have a trick of their own: a ring to step into or out of, then sparks all around. */
+  miniMove(e, a) {
+    e.state = "wind";
+    e.st = 0;
+    e.wind = 1.25;
+    e.cd = e.def.cd * 1.3 + 1.25;
+    e.vx = e.vy = 0;
+    if (this.net.sharing(e)) {
+      this.net.q.w.push([e.id, 1250, Math.cos(a) > 0 ? 1 : -1]);
+      this.net.urgent = true;
+    }
+    if (chance(0.5)) this.tele(e, { shape: "donut", x: e.x, y: e.y, r0: 92, r: 250, dur: 1.25, big: true });
+    else this.tele(e, { shape: "circle", x: e.x, y: e.y, r: 150, dur: 1.25, big: true });
+    e.after = () => {
+      if (e.dead) return;
+      for (let i = 0; i < 10; i++) this.eshot(e, a + (i / 10) * TAU, 230, 10, 0.6, "orb", e.def.blood);
+    };
+  },
   windup(e, t, a, d) {
+    if (e.rare && chance(0.34)) {
+      this.miniMove(e, a);
+      return;
+    }
     const W = (this.rift && this.rift.aff.includes("swift") ? 0.86 : 1) * (e.elite ? 0.92 : 1),
       k = e.sc,
       go = (w, cd) => {
@@ -16153,16 +17853,21 @@ Object.assign(Game.prototype, {
       for (let i = 0; i < n; i++) this.toss({ kind: "gold", amt: Math.max(1, Math.round((g * part) / n)) }, e.x, e.y);
     }
     const min = e.boss ? 2 : e.elite ? 1 : 0,
-      n = this.times(e.boss ? (this.rift ? 1 : 4) : e.elite ? 1.45 : e.def.hp > 2 ? 0.27 : 0.15, rn * part, e.boss ? 24 : 10);
+      n = this.times(
+        e.boss ? (this.rift ? 1 : 4) : e.rare ? 2.5 : e.elite ? 1.45 : e.def.hp > 2 ? 0.27 : 0.15,
+        rn * part,
+        e.boss ? 24 : 10
+      );
     for (let i = 0; i < n; i++)
       this.toss(
         {
           kind: "item",
           item: rollItem({
             cls: c.cls,
+            slot: ZONE_SLOT[e.zone] && chance(e.boss || e.rare ? 0.6 : 0.3) ? ZONE_SLOT[e.zone] : undefined,
             ilvl: L + irnd(0, 2) + (this.rift ? Math.floor(this.rift.tier * 0.7) : 0),
             luck,
-            min: e.boss && i === 0 ? 3 : min,
+            min: e.boss && i === 0 ? 3 : e.rare && i === 0 ? 2 : min,
           }),
         },
         e.x,
@@ -16322,6 +18027,7 @@ Object.assign(Game.prototype, {
       }
     }
     if (shed.size) this.net.shed(shed);
+    this.placeChests();
     for (const z of ZONE_KEYS) {
       const b = w.boss[z];
       if (
@@ -16396,7 +18102,7 @@ Object.assign(Game.prototype, {
           zone: k.z,
           elite: true,
           name: nm,
-          hpK: 1.35,
+          hpK: 2.1,
           pack,
         })
       );
@@ -16429,15 +18135,7 @@ Object.assign(Game.prototype, {
       });
       if (!first && z !== "rift") this.banner(Z.name, z === "hub" ? Z.sub : `Levels ${Z.min} to ${Z.max}`, "zone");
     }
-    if (w.way)
-      for (const k in w.way)
-        if (!c.way[k] && hyp(p.x - w.way[k].x, p.y - w.way[k].y) < 190) {
-          c.way[k] = 1;
-          this.toast(`Goddess statue awakened: ${ZONES[k].name}`, "quest");
-          this.snd.play("quest");
-          this.changed();
-          this.persist(true);
-        }
+    if (w.way) this.discover(z);
     let best = null,
       m = 82 * 82;
     const consider = (o, x, y, r = 0) => {
@@ -16453,7 +18151,19 @@ Object.assign(Game.prototype, {
           {
             kind: "npc",
             id: n.id,
-            text: n.id === "board" ? "Read the Quest Board" : n.id === "portal" ? "Enter the Rift Portal" : `Talk to ${n.name}`,
+            ref: n,
+            text:
+              n.id === "kafra"
+                ? `Kafra Warp: ${n.name}`
+                : n.id === "zboard"
+                  ? "Read the Bounty Board"
+                  : n.id === "dgate"
+                    ? `Enter ${n.name}`
+                    : n.id === "board"
+                      ? "Read the Quest Board"
+                      : n.id === "portal"
+                        ? "Enter the Rift Portal"
+                        : `Talk to ${n.name}`,
           },
           n.x,
           n.y,
@@ -16468,7 +18178,14 @@ Object.assign(Game.prototype, {
               if (n.ready <= this.time)
                 consider({ kind: "node", ref: n, text: n.kind === "ore" ? "Mine ore" : "Gather moonpetal" }, n.x, n.y);
       }
-      for (const h of this.chests) if (!h.open) consider({ kind: "chest", ref: h, text: "Open chest" }, h.x, h.y, 20);
+      for (const h of this.chests)
+        if (!h.open)
+          consider(
+            { kind: "chest", ref: h, text: h.map ? "Open treasure chest" : h.first ? "Open first-clear chest" : "Open chest" },
+            h.x,
+            h.y,
+            20
+          );
       if (this.rift && this.rift.done) consider({ kind: "exit", text: "Return to Lanternrest" }, this.rift.ex, this.rift.ey, 30);
     }
     if (this.gathering) best = null;
@@ -16515,7 +18232,12 @@ Object.assign(Game.prototype, {
     const a = this.sig.act.v;
     if (!a || this.p.state === "dead") return;
     if (a.kind === "npc") {
-      this.modal({ smith: "smith", merchant: "shop", board: "board", portal: "rift" }[a.id]);
+      if (a.id === "kafra") this.mapAt = "kafra";
+      if (a.id === "zboard") this.boardZ = a.ref.z;
+      if (a.id === "dgate") this.dgSel = a.ref.d;
+      this.modal(
+        { smith: "smith", merchant: "shop", board: "board", portal: "rift", kafra: "map", zboard: "eden", dgate: "dungeons" }[a.id]
+      );
       return;
     }
     if (a.kind === "node") {
@@ -16542,37 +18264,7 @@ Object.assign(Game.prototype, {
     this.sig.act.set(null);
   },
   travel(z) {
-    if (this.combat > 0) {
-      this.toast("You can't travel while in combat", "warn");
-      this.snd.play("deny");
-      return;
-    }
-    if (this.rift) {
-      this.leaveRift();
-      if (z === "hub") {
-        this.modal(null);
-        return;
-      }
-    }
-    const s = z === "hub" ? this.world.spawn : this.world.way[z],
-      p = this.p;
-    this.fx.flash(p.x, p.y, 26, 160, "#ffd98a", 0.4);
-    p.x = p.px = s.x;
-    p.y = p.py = s.y + (z === "hub" ? 0 : 40);
-    p.vx = p.vy = 0;
-    for (const q of p.cape) {
-      q.x = p.x;
-      q.y = p.y;
-    }
-    this.arrive = this.time;
-    this.bots = this.bots.filter((b) => hyp(b.x - p.x, b.y - p.y) < 1500);
-    this.view.snap();
-    this.sig.modal.set(null);
-    this.snd.play("portal");
-    this.after(0.05, () => {
-      this.fx.ring(p.x, p.y, 10, 130, 0.6, "#ffd98a", 14);
-      this.fx.flash(p.x, p.y, 26, 170, "#ffd98a", 0.5);
-    });
+    return this.warp(z);
   },
 
   /* ===== quests ===== */
@@ -16581,7 +18273,7 @@ Object.assign(Game.prototype, {
   },
   matches(q, kind, target, zone) {
     if (q.kind !== kind) return false;
-    if (kind === "bounty" || kind === "collect") return q.target === target && q.zone === zone;
+    if (kind === "mini" || kind === "bounty" || kind === "collect") return q.target === target && q.zone === zone;
     return q.target === target;
   },
   quest(kind, target, zone, n = 1) {
@@ -16613,6 +18305,10 @@ Object.assign(Game.prototype, {
     const c = this.c;
     c.done++;
     c.gold += q.gold;
+    if (q.coins) {
+      c.coins = Math.min(99999, (c.coins || 0) + q.coins);
+      this.toast(`+${q.coins} Kafra Coin${q.coins > 1 ? "s" : ""}`, "mat");
+    }
     this.snd.play("quest");
     this.banner(q.title, "Quest complete", "quest");
     this.toast(`+${fmt(q.gold)} Zeny`, "mat");
@@ -16640,7 +18336,7 @@ Object.assign(Game.prototype, {
   makeOffers() {
     const c = this.c,
       L = c.level,
-      Z = ZONE_KEYS.filter((z) => ZONES[z].min <= L + 1),
+      Z = ZONE_KEYS.filter((z) => ZONES[z].min <= L + 1).slice(-2),
       out = this.offers.filter((o) => !c.bounties.some((b) => b.id === o.id)).slice(0, 1);
     const mk = (o) => ({ id: uid(), have: 0, xp: 0.8, gold: Math.round((40 + L * 22) * (o.k || 1)), ...o });
     while (out.length < 4) {
@@ -16715,7 +18411,7 @@ Object.assign(Game.prototype, {
     const o = this.offers.find((x) => x.id === id),
       c = this.c;
     if (!o) return;
-    if (c.bounties.length >= 3) {
+    if (c.bounties.filter((b) => !b.coins).length >= 3) {
       this.toast("You can carry 3 bounties at a time", "warn");
       return;
     }
@@ -16737,6 +18433,7 @@ Object.assign(Game.prototype, {
     if (!q || w.kind !== "reach") return null;
     const p = this.p;
     if (q.kind === "craft") return w.npcs[0];
+    if (q.kind === "dgn") return w.gates.find((d) => d.id === q.target) || null;
     if (q.kind === "dungeon") return w.npcs[3];
     if (q.kind === "boss") return w.boss[BOSSES[q.target].zone];
     if (w.zoneAt(p.x, p.y) !== q.zone) return onRoad(q.zone, 900);
@@ -16757,26 +18454,27 @@ Object.assign(Game.prototype, {
             }
     } else
       for (const e of this.enemies)
-        if (this.alive(e) && (q.kind === "bounty" ? e.elite : e.type === q.target)) {
+        if (this.alive(e) && (q.kind === "mini" ? e.rare : q.kind === "bounty" ? e.elite : e.type === q.target)) {
           const dd = d2(e.x, e.y, p.x, p.y);
           if (dd < m) {
             m = dd;
             b = e;
           }
         }
-    return b || onRoad(q.zone, clamp(hyp(p.x, p.y) + 500, 1000, 3000));
+    return b || onRoad(q.zone, clamp(hyp(p.x, p.y) + 500, 1000, 4800));
   },
 
   /* ===== mythic rifts ===== */
-  enterRift(tier) {
+  /* o: how a dungeon differs from a rift: seed, theme, monster level, boss, strength, name. */
+  enterRift(tier, o = {}) {
     const c = this.c,
-      seed = irnd(1, 1e9);
+      seed = o.seed || irnd(1, 1e9);
     this.sig.modal.set(null);
     this.net.handAll();
     if (this.net.on) this.net.flush(true);
     this.resetField();
-    c.rift.sel = tier;
-    const w = (this.world = new World("rift", seed, QUALITY[this.set.quality].res));
+    if (!o.boss) c.rift.sel = tier;
+    const w = (this.world = new World("rift", seed, QUALITY[this.set.quality].res, o.theme));
     const pool = Object.keys(RIFT_AFFIXES)
         .filter((k) => RIFT_AFFIXES[k].from <= tier)
         .sort(() => R() - 0.5),
@@ -16784,7 +18482,7 @@ Object.assign(Game.prototype, {
     const r = (this.rift = {
       tier,
       seed,
-      name: pick(RIFT_NAMES),
+      name: o.name || pick(RIFT_NAMES),
       aff,
       time: 0,
       limit: 330,
@@ -16793,13 +18491,14 @@ Object.assign(Game.prototype, {
       done: false,
       room: 0,
       deaths: 0,
-      hpK: 1.2 * Math.pow(1.13, tier - 1),
-      dmgK: 1.05 * Math.pow(1.075, tier - 1),
+      hpK: o.hpK || 1.2 * Math.pow(1.13, tier - 1),
+      dmgK: o.dmgK || 1.05 * Math.pow(1.075, tier - 1),
       vol: 3,
       boss: null,
+      el: o.elite || 0,
     });
     let total = 0;
-    const lv = c.level,
+    const lv = o.lv || c.level,
       fort = aff.includes("fortified") ? 1.25 : 1;
     w.rooms.forEach((o, i) => {
       if (!i || o.boss) return;
@@ -16812,7 +18511,7 @@ Object.assign(Game.prototype, {
           ty = pick(L),
           pack = uid(),
           m = ENEMIES[ty].hp > 2 ? 2 : irnd(3, 5),
-          el = chance(0.24 + tier * 0.02);
+          el = chance(0.24 + tier * 0.02 + r.el);
         for (let q = 0; q < m; q++) {
           const b = (q / m) * TAU,
             e = this.makeEnemy(q && chance(0.4) ? pick(L) : ty, px + Math.cos(b) * 34, py + Math.sin(b) * 34, lv, {
@@ -16830,7 +18529,7 @@ Object.assign(Game.prototype, {
     r.need = Math.max(8, Math.round(total * 0.82));
     const bz = w.rooms[w.rooms.length - 1],
       ty = aff.includes("tyrannical");
-    r.boss = this.makeBoss("tyrant", bz.x, bz.y - 40, lv + 1, { hpK: r.hpK * (ty ? 1.35 : 1), dmgK: r.dmgK * (ty ? 1.15 : 1) });
+    r.boss = this.makeBoss(o.boss || "tyrant", bz.x, bz.y - 40, lv + 1, { hpK: r.hpK * (ty ? 1.35 : 1), dmgK: r.dmgK * (ty ? 1.15 : 1) });
     const p = this.p;
     p.x = p.px = w.spawn.x;
     p.y = p.py = w.spawn.y;
@@ -16848,9 +18547,10 @@ Object.assign(Game.prototype, {
     this.sig.load.set(0.02);
     this.riftSig();
     this.zoneNow = "rift";
+    this.sig.zone.set({ id: "rift", name: r.name, color: ZONES.rift.color, lv: o.sub || `Mythic +${tier}` });
     this.net.mates = [];
     this.net.track();
-    this.after(0.6, () => this.banner(r.name, `Mythic +${tier}`, "boss"));
+    this.after(0.6, () => this.banner(r.name, o.sub || `Mythic +${tier}`, "boss"));
     this.persist(true);
   },
   riftSig() {
@@ -16859,7 +18559,8 @@ Object.assign(Game.prototype, {
       r
         ? {
             tier: r.tier,
-            mvp: r.mvp || null,
+            mvp: r.mvp || (r.dg ? r.dg.id : null),
+            dg: r.dg ? { hard: r.dg.hard, n: r.dg.n } : null,
             name: r.name,
             aff: r.aff,
             pct: Math.min(100, Math.round((r.kills / r.need) * 100)),
@@ -16877,6 +18578,7 @@ Object.assign(Game.prototype, {
     const r = this.rift,
       p = this.p,
       w = this.world;
+    if (r.dg) this.dgStep(dt);
     if (r.done) return;
     r.time += dt;
     if (this.tick % 15 === 0) {
@@ -16936,9 +18638,17 @@ Object.assign(Game.prototype, {
         big: false,
       });
     }
+    this.gateCheck();
+  },
+  gateCheck() {
+    const r = this.rift;
     if (r.kills >= r.need && this.world.gate) {
       this.world.gate = 0;
-      this.banner("The gate falls", r.mvp ? "The MVP is waiting" : "The Tyrant is waiting", "boss");
+      this.banner(
+        "The gate falls",
+        r.dg ? `${r.boss.name.split(",")[0]} is waiting` : r.mvp ? "The MVP is waiting" : "The Tyrant is waiting",
+        "boss"
+      );
       this.snd.play("portal");
       this.fx.shake(0.5);
       const g = this.world.gatePos;
@@ -16949,6 +18659,10 @@ Object.assign(Game.prototype, {
   finishRift(e) {
     if (this.rift.mvp) {
       this.finishMvp();
+      return;
+    }
+    if (this.rift.dg) {
+      this.finishDungeon();
       return;
     }
     const r = this.rift,
@@ -16976,7 +18690,15 @@ Object.assign(Game.prototype, {
   },
   openChest(h) {
     if (h.open || h.t < 0) return;
+    if (h.map) {
+      this.openMapChest(h);
+      return;
+    }
     h.open = true;
+    if (h.first) {
+      this.firstClear(h);
+      return;
+    }
     const c = this.c,
       il = c.level + Math.floor(h.tier * 0.9);
     this.snd.play("chest");
@@ -16996,6 +18718,8 @@ Object.assign(Game.prototype, {
   },
   leaveRift(silent) {
     if (!this.rift) return;
+    const at = this.rift.back || { x: 40, y: 540 };
+    if (this.rift.dg) this.dgLeave();
     this.items.forEach((o) => {
       if (o.kind === "item" && this.c.bag.length < BAG_SIZE) this.gain(o.item);
     });
@@ -17009,8 +18733,8 @@ Object.assign(Game.prototype, {
       p.state = "idle";
       p.hp = this.s.hp;
     }
-    p.x = p.px = 40;
-    p.y = p.py = 540;
+    p.x = p.px = at.x;
+    p.y = p.py = at.y;
     p.z = 0;
     p.vx = p.vy = 0;
     for (const q of p.cape) {
@@ -17276,7 +19000,7 @@ Object.assign(Game.prototype, {
     this.act("potion");
   },
   /* One tier per press, and only when Base Lv, Job Lv and the trial are all done. Health keeps its share of the new maximum; nothing else about the hero changes. */
-  changeJob(line) {
+  changeJob(line, br) {
     const c = this.c,
       p = this.p,
       l = c.job ? c.line : line === 1 ? 1 : 0,
@@ -17297,9 +19021,8 @@ Object.assign(Game.prototype, {
       return false;
     }
     c.line = l;
+    if (n === 2) c.br = JOB_LINES[c.cls][l].br[br] ? br : 0;
     c.job = n;
-    c.jlv = 1;
-    c.jxp = 0;
     c.adv = { ...c.adv, [n]: Date.now() };
     this.recalc();
     this.snd.play("level");
@@ -17488,7 +19211,7 @@ class Input {
     if (dn && !g.set.forceTouch && !e.repeat) g.sig.touch.set(false);
     this.keys[c] = dn;
     if (!dn || e.repeat) return;
-    const M = { KeyC: "char", KeyK: "talents", KeyI: "bag", KeyM: "map", KeyL: "skills", KeyP: "party" }[c];
+    const M = { KeyC: "char", KeyK: "talents", KeyI: "bag", KeyM: "map", KeyL: "skills", KeyP: "party", KeyN: "dungeons" }[c];
     if (M) {
       g.modal(M);
       return;
@@ -17506,6 +19229,7 @@ class Input {
     else if (c === "Tab") this.taps.add("tab");
     else if (c === "KeyR") g.setAuto(!g.c.auto);
     else if (c === "KeyG") g.toggleFarm();
+    else if (c === "Minus") this.queue = { i: 10 };
     else if (/^Digit[0-9]$/.test(c)) this.queue = { i: (+c[5] + 9) % 10 };
   }
   down(e) {
@@ -17695,6 +19419,7 @@ class Input {
       return q;
     }
     if (this.rmb) return { i: 1 };
+    if (this.keys.Minus) return { i: 10 };
     for (let i = 9; i >= 1; i--) if (this.keys["Digit" + ((i + 1) % 10)]) return { i };
     return null;
   }
@@ -19654,6 +21379,371 @@ Object.assign(Game.prototype, {
   },
 });
 
+/* ---- Dungeons ----
+   Built on the rift: rooms, a gate, a boss. Normal for one or a casual group, Hard for those who know the boss.
+   A party shares a run. Each member fights in their own copy of the same place; kills and damage to the boss are added up for
+   everyone, so the gate and the boss fall for all at once. Reports carry running totals, so a lost one does no harm. */
+const DG_MODE = { n: { hpK: 1.25, dmgK: 0.95, lv: 0, spread: 6 }, h: { hpK: 2.5, dmgK: 1.45, lv: 4, spread: 6 } };
+Object.assign(Game.prototype, {
+  dgLevel(d, hard) {
+    return clamp(this.c.level, d.lv, d.lv + DG_MODE.n.spread) + (hard ? DG_MODE.h.lv : 0);
+  },
+  /* o.run and o.seed: joining a run someone else opened. o.free: a GM skips the level gate. */
+  enterDungeon(id, hard, o = {}) {
+    const d = dungeonBy(id),
+      c = this.c,
+      p = this.p,
+      no = (t) => {
+        this.toast(t, "warn");
+        this.snd.play("deny");
+        return false;
+      };
+    if (!d || !p) return false;
+    if (this.rift) return no("Leave this dungeon first");
+    if (p.state === "dead") return no("You can't enter right now");
+    if (o.free) this.combat = 0;
+    if (this.combat > 0) return no("You can't enter while in combat");
+    if (!o.free && c.level < d.lv) return no(`${d.name} opens at Base Lv ${d.lv}`);
+    if (!o.free && !o.run && !o.alone && this.leads()) {
+      const low = this.partyNear().filter((m) => m.level < d.lv);
+      if (low.length) return no(`${low.map((m) => m.name).join(", ")} need${low.length > 1 ? "" : "s"} Base Lv ${d.lv}`);
+    }
+    const M = DG_MODE[hard ? "h" : "n"],
+      seed = Math.round(num(o.seed, 1, 1e9, 0)) || irnd(1, 1e9),
+      run = cleanText(o.run, 24) || uid() + Math.floor(R() * 1e6).toString(36),
+      near = !o.run && !o.alone && this.leads() ? this.partyNear() : [],
+      g = this.spotOf("dg:" + id);
+    this.stopFarm();
+    this.stopPath();
+    this.enterRift(1, {
+      seed,
+      theme: d.theme,
+      name: d.name,
+      boss: d.boss,
+      lv: this.dgLevel(d, hard),
+      hpK: M.hpK,
+      dmgK: M.dmgK,
+      elite: hard ? 0.18 : 0,
+      sub: hard ? "Hard mode" : "Normal mode",
+    });
+    const r = this.rift;
+    r.dg = {
+      id,
+      hard: !!hard,
+      run,
+      link: new Map(),
+      k: 0,
+      f: 0,
+      base: r.boss.max,
+      need: Math.min(r.need, 34),
+      n: 1,
+      hp: 1,
+      t: 0,
+      next: 6,
+      marks: {},
+    };
+    r.need = r.dg.need;
+    r.back = g;
+    this.riftSig();
+    this.after(3, () => {
+      if (this.rift === r) this.toast(d.tip, "info");
+    });
+    if (near.length && this.partySend({ t: "dgo", p: c.party.id, d: id, h: hard ? 1 : 0, r: run, s: seed }))
+      this.toast("Your party has been invited in", "info");
+    return true;
+  },
+  dgAsk(m, p) {
+    const d = dungeonBy(cleanText(p.d, 16));
+    if (!d || this.rift || !this.may("dgo", m.hero, 1, 6000)) return;
+    this.sig.offer.set({
+      kind: "dungeon",
+      d: d.id,
+      hard: p.h === 1,
+      run: cleanText(p.r, 24),
+      seed: Math.round(num(p.s, 1, 1e9, 1)),
+      from: m.name,
+      at: Date.now(),
+    });
+    this.say("system", "", `${m.name} opens ${d.name} (${p.h === 1 ? "Hard" : "Normal"}).`);
+    this.snd.play("quest");
+  },
+  /* Prefers the relay when it reaches the whole party: it costs nothing, and these go out often. */
+  dgSay(o) {
+    const N = this.net,
+      L = this.partyNear(),
+      D = this.rift && this.rift.dg;
+    if (!D || !L.length || !N.on) return;
+    const m = { t: "run", p: this.c.party.id, r: D.run, k: D.k, f: Math.round(D.f * 1e4) / 1e4, e: 1, n: uid(), ...o };
+    if (N.relay && N.relay.live && L.every((q) => q.rl) && N.relay.send({ S: { id: N.id, ...m, u: uid(), k2: m.k, k: "party" } })) return;
+    this.gmPost("party", { ...m, k2: m.k });
+  },
+  dgTake(m, p) {
+    const r = this.rift,
+      D = r && r.dg;
+    if (!D || p.r !== D.run || r.done) return;
+    const q = D.link.get(m.hero) || { k: 0, f: 0, name: m.name },
+      k = Math.round(num(p.k2, 0, 400)),
+      f = num(p.f, 0, 12);
+    D.link.set(m.hero, { k: Math.max(q.k, k), f: Math.max(q.f, f), at: p.o ? 0 : Date.now(), name: m.name });
+    if (k > q.k) r.kills += k - q.k;
+    this.dgSync();
+    this.gateCheck();
+    if (p.d === 1 && this.alive(r.boss)) {
+      r.boss.tagged = true;
+      this.kill(r.boss, true);
+    }
+  },
+  /* Who is in the run now, how strong that makes it, and how much of the boss is left. */
+  dgSync() {
+    const r = this.rift,
+      D = r.dg,
+      now = Date.now();
+    let n = 1,
+      sum = D.f;
+    for (const q of D.link.values()) {
+      if (now - q.at < 15000) n++;
+      sum += q.f;
+    }
+    if (n !== D.n) {
+      D.n = n;
+      r.need = Math.round(D.need * (1 + 0.6 * (n - 1)));
+      this.riftSig();
+    }
+    const b = r.boss;
+    if (!this.alive(b)) return;
+    const all = 1 + 0.7 * (n - 1);
+    b.max = Math.round(D.base * all);
+    if (!D.link.size) return;
+    b.hp = Math.round(D.base * (all - sum));
+    if (b.hp <= 0) {
+      b.tagged = true;
+      this.kill(b, true);
+    }
+  },
+  /* My share of the damage to a shared boss, as a part of its strength for one. */
+  dgHurt(e, v) {
+    const D = this.rift && this.rift.dg;
+    if (D && e === this.rift.boss && v > 0) D.f += Math.min(v, e.hp) / D.base;
+  },
+  guardDown(e) {
+    e.guard = 0;
+    this.fx.ring(e.x, e.y, 20, 180, 0.4, "#ffe0a0", 16);
+    this.sfx("crit", e);
+    this.toast("The shield breaks", "quest");
+  },
+  dgLeave() {
+    const D = this.rift.dg;
+    if (D && !this.rift.done) this.dgSay({ o: 1 });
+  },
+  dgStep(dt) {
+    const r = this.rift,
+      D = r.dg,
+      e = r.boss;
+    if (r.done) return;
+    D.t += dt;
+    D.k = Math.max(0, r.kills - [...D.link.values()].reduce((a, q) => a + q.k, 0));
+    if (this.tick % 90 === 0) {
+      this.dgSync();
+      if (r.done) return;
+      const key = D.k + "." + D.f;
+      if (key !== D.sent || this.tick % 360 === 0) {
+        D.sent = key;
+        this.dgSay();
+      }
+    }
+    if (!this.alive(e) || !e.engaged || this.p.state === "dead") return;
+    const d = dungeonBy(D.id),
+      h = D.hard,
+      hp = e.hp / e.max,
+      rule = d.rule,
+      once = (k) => (D.marks[k] ? false : (D.marks[k] = true)),
+      p = this.p,
+      hit = e.dmg;
+    D.next -= dt;
+    const call = (type, n) => {
+      this.sfx("roar", e, 0.7);
+      this.toast(`${e.name.split(",")[0]} calls for help`, "warn");
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * TAU + 0.4,
+          x = e.home.x + Math.cos(a) * 230,
+          y = e.home.y + Math.sin(a) * 230;
+        if (this.world.solid(x, y) < 18) continue;
+        const q = this.makeEnemy(type, x, y, e.level, { hpK: 0.55 * r.hpK, dmgK: r.dmgK, zone: "rift" });
+        q.add = true;
+        q.tgt = p;
+        q.state = "chase";
+        this.fx.smoke(x, y, 16, 8, "#5a4a6c", { s: 24 });
+      }
+    };
+    const flood = (n, pool) => {
+      for (let i = 0; i < n; i++)
+        this.after(i * 0.45, () => {
+          if (this.rift === r && this.alive(e))
+            this.teles.push({
+              src: e,
+              t: 0,
+              shape: "circle",
+              x: p.x + (i ? rnd(-90, 90) : 0),
+              y: p.y + (i ? rnd(-90, 90) : 0),
+              r: 84,
+              dur: 1.25,
+              dmg: hit * 0.8,
+              col: "#ff3a30",
+              big: true,
+              pool,
+              poolKind: e.bd.pool || "crystal",
+              boom: e.bd.col,
+            });
+        });
+    };
+    if (rule === "summon") {
+      if (hp < 0.7 && once("s1")) call("thorn", h ? 5 : 3);
+      if (hp < 0.35 && once("s2")) call("thorn", h ? 6 : 3);
+    }
+    if (rule === "flood" && D.next <= 0) {
+      D.next = h ? 6 : 10;
+      flood(h ? 4 : 2, h ? 7 : 4);
+    }
+    if (rule === "shield") {
+      for (const [k, at] of [
+        ["g1", 0.66],
+        ["g2", 0.33],
+      ])
+        if (hp < at && once(k)) {
+          e.guard = e.guardM = D.base * (h ? 0.1 : 0.05);
+          D.guardT = 10;
+          this.toast("A molten shield! Break it in 10 seconds", "warn");
+          this.sfx("ward", e);
+        }
+      if (e.guard > 0) {
+        D.guardT -= dt;
+        if (this.tick % 20 === 0) this.fx.ring(e.x, e.y, 70, 110, 0.4, "#ffb04a", 8);
+        if (D.guardT <= 0) {
+          e.guard = 0;
+          this.teles.push({
+            src: e,
+            t: 0,
+            shape: "circle",
+            x: e.x,
+            y: e.y,
+            r: h ? 380 : 300,
+            dur: 1.5,
+            dmg: hit * 1.7,
+            col: "#ff3a30",
+            fx: "fire",
+            big: true,
+          });
+          this.toast("It bursts! Get away", "warn");
+        }
+      }
+    }
+    if (rule === "blizzard" && D.next <= 0) {
+      D.next = h ? 15 : 22;
+      const a = R() * TAU,
+        x = e.home.x + Math.cos(a) * 170,
+        y = e.home.y + Math.sin(a) * 170;
+      this.teles.push({
+        src: e,
+        t: 0,
+        shape: "donut",
+        x,
+        y,
+        r0: h ? 92 : 125,
+        r: 900,
+        dur: h ? 2.7 : 3.4,
+        dmg: hit * 1.5,
+        col: "#ff3a30",
+        fx: "frost",
+        big: true,
+      });
+      this.toast("Blizzard! Reach the clear circle", "warn");
+      this.sfx("portal", e);
+      this.fx.ring(x, y, 10, h ? 92 : 125, 1.2, "#d8f8ff", 12);
+    }
+    const rage = rule === "enrage" ? 0.25 : h ? 0.15 : 0;
+    if (hp < rage && once("rage")) {
+      e.dmg *= h ? 1.35 : 1.15;
+      e.rage = true;
+      this.banner(`${e.name.split(",")[0]} rages`, "Finish it", "boss");
+      this.sfx("roar", e);
+      this.fx.shake(0.7);
+    }
+    if (e.rage) {
+      if (!e.mv) e.cd -= dt * 0.7;
+      if (this.tick % 12 === 0) this.fx.ember(e.x, e.y, 30, "#ff5a3a", { r: 50, s: 14, up: 1.6 });
+    }
+    /* Hard mode adds a wave at half health and hazards under your feet, whoever the boss is. */
+    if (h) {
+      if (hp < 0.5 && once("adds")) call(pick(ZONE_MOBS[d.theme]), 4);
+      if (rule !== "flood") {
+        D.haz = (D.haz === undefined ? 9 : D.haz) - dt;
+        if (D.haz <= 0) {
+          D.haz = 11;
+          flood(2, 4);
+        }
+      }
+    }
+  },
+  finishDungeon() {
+    const r = this.rift,
+      D = r.dg,
+      c = this.c,
+      d = dungeonBy(D.id),
+      w = this.world.rooms[this.world.rooms.length - 1],
+      k = D.hard ? "h" : "n",
+      was = c.dgn[D.id] || {};
+    r.done = true;
+    r.timed = true;
+    this.world.gate = 0;
+    D.f = Math.max(D.f, 0);
+    this.dgSay({ d: 1 });
+    c.dgn = { ...c.dgn, [D.id]: { ...was, [k]: (was[k] || 0) + 1 } };
+    const first = !was[D.hard ? "b" : "a"];
+    this.chests.push({ x: w.x + (first ? -60 : 0), y: w.y + 96, open: false, i: 0, t: -0.8, tier: D.hard ? 9 : 3, dg: true });
+    if (first) this.chests.push({ x: w.x + 60, y: w.y + 96, open: false, i: 1, t: -1.2, tier: 0, first: D.id, hard: D.hard });
+    r.ex = w.x;
+    r.ey = w.y - 60;
+    this.riftSig();
+    this.gainXp(xpNeed(Math.min(c.level, d.lv + 10)) * (D.hard ? 0.4 : 0.2));
+    c.coins = Math.min(99999, (c.coins || 0) + (D.hard ? 5 : 2));
+    this.toast(`+${D.hard ? 5 : 2} Kafra Coins`, "mat");
+    if (D.hard) {
+      this.toss({ kind: "mat", mat: "oridecon", amt: 3 }, w.x, w.y + 60);
+      this.toss({ kind: "mat", mat: "elunium", amt: 3 }, w.x, w.y + 60);
+    }
+    this.after(2.2, () =>
+      this.banner(
+        `${d.name} cleared`,
+        `${D.hard ? "Hard" : "Normal"} mode in ${mmss(r.time)}${first ? ". A first-clear chest!" : ""}`,
+        "level"
+      )
+    );
+    this.quest("dgn", D.id, d.at[0]);
+    this.persist(true);
+  },
+  /* Once per dungeon and mode, when it is opened: a two-socket weapon, and on Hard the boss's card as well. */
+  firstClear(h) {
+    const c = this.c,
+      d = dungeonBy(h.first),
+      k = h.hard ? "b" : "a",
+      was = c.dgn[h.first] || {};
+    if (was[k]) return;
+    c.dgn = { ...c.dgn, [h.first]: { ...was, [k]: 1 } };
+    this.snd.play("lootLegend");
+    this.fx.flash(h.x, h.y, 14, 220, "#ffe08a", 0.6);
+    this.fx.burst(h.x, h.y, 14, 60, "#ffe08a", { sp: 260, up: 380, s: 10 });
+    const it = rollItem({ cls: c.cls, slot: "weapon", ilvl: Math.max(c.level, d.lv) + (h.hard ? 4 : 1), rar: h.hard ? 4 : 3 });
+    it.nm |= 1;
+    nameItem(it);
+    if (c.bag.length < BAG_SIZE + SLOTS.length) this.gain(it);
+    else this.toss({ kind: "item", item: it }, h.x, h.y);
+    if (h.hard) this.gainCard(d.boss, 900);
+    this.say("system", "", `First clear of ${d.name} (${h.hard ? "Hard" : "Normal"}).`);
+    this.changed();
+    this.persist(true);
+  },
+});
+
 /* ---- Auto farm ----
    Hunts one zone by itself: finds monsters, walks to them, fights, drinks, loots and comes back after a death.
    For everyone, in the open world only. It uses what the hero can already do, and it is off again after a reload. */
@@ -19735,7 +21825,7 @@ Object.assign(Game.prototype, {
       open = this.sig.modal.v;
     if (this.world.zoneAt(this.p.x, this.p.y) === z) return;
     if (this.gm.ok) this.gmGo("way:" + z);
-    else if (this.c.way && this.c.way[z] && this.combat <= 0) this.travel(z);
+    else if (zoneOpen(this.c, z) && this.combat <= 0 && this.c.gold >= warpFee(this.c, z)) this.warp(z, { quiet: true });
     this.sig.modal.set(open);
     F.goal = null;
     F.pts = [];
@@ -19782,7 +21872,12 @@ Object.assign(Game.prototype, {
   farmWants(e) {
     const F = this.farm;
     if (!this.alive(e) || e.hidden || (F.bad.get(e.id) || 0) > this.time || (e.boss && !F.boss)) return false;
-    if (!e.boss && hyp(e.x - this.p.x, e.y - this.p.y) < 150) return true;
+    /* Across a border live monsters of quite another level: not worth a detour. */ if (
+      !e.boss &&
+      hyp(e.x - this.p.x, e.y - this.p.y) < 150 &&
+      (this.world.zoneAt(e.x, e.y) === F.zone || e.level < this.c.level + 8)
+    )
+      return true;
     return (e.boss || F.what === "any" || (F.what === "elite" ? e.elite : e.type === F.what)) && this.world.zoneAt(e.x, e.y) === F.zone;
   },
   /* Loot first, then the nearest monster, then the nearest camp that should have some. */
@@ -19798,7 +21893,7 @@ Object.assign(Game.prototype, {
       for (const o of this.items) {
         if (o.t < 0.5 || o.hold || (o.kind === "item" && full) || (F.bad.get(o.id) || 0) > T) continue;
         const d = hyp(o.x - p.x, o.y - p.y);
-        if (d < 480 && d < m) {
+        if (d < 480 && d < m && (d < 160 || this.world.zoneAt(o.x, o.y) === F.zone)) {
           m = d;
           b = { k: "loot", id: o.id, o, x: o.x, y: o.y };
         }
@@ -20209,7 +22304,7 @@ function makeGear(o) {
   const cls = CLASSES[o.cls] ? o.cls : "bladeweaver",
     slot = SLOTS.includes(o.slot) ? o.slot : "weapon",
     rar = clamp(Math.round(+o.rar) || 0, 0, 4),
-    it = rollItem({ cls, slot, rar, ilvl: clamp(Math.round(+o.ilvl) || 1, 1, 60) });
+    it = rollItem({ cls, slot, rar, ilvl: clamp(Math.round(+o.ilvl) || 1, 1, 110) });
   if (o.base) it.base = cleanText(o.base, 24);
   if (rar === 4 && UNIQUES[o.uniq] && UNIQUES[o.uniq].slots.includes(slot)) it.uniq = o.uniq;
   if (Array.isArray(o.aff)) {
@@ -20284,8 +22379,12 @@ const gmCatalog = () =>
 Object.assign(Game.prototype, {
   /* ===== drop rates ===== */
   rate(k) {
-    const r = this.rates;
-    return !r || Date.now() > r.until ? 1 : r[k] === null || r[k] === undefined ? r.all : r[k];
+    const r = this.rates,
+      d = this.rift && this.rift.dg;
+    return (
+      (!r || Date.now() > r.until ? 1 : r[k] === null || r[k] === undefined ? r.all : r[k]) *
+      (d ? (d.hard ? { normal: 1.7, ore: 2.2, card: 2.5, mvp: 1.7 }[k] : 1.15) : 1)
+    );
   },
   /* How many times something drops when its base chance is p: 1.45 means one, and 45% for a second. */
   times(p, r, cap) {
@@ -20560,23 +22659,28 @@ Object.assign(Game.prototype, {
         c.attrPts = Math.max(0, n);
       }
     } else if (what === "jobLv") {
-      const jl = clamp(Math.round(+v) || 1, 1, JOB_CAP[c.job || 0]);
-      c.skp = Math.max(0, c.skp + Math.max(0, jl - jobLevel(c)));
+      const jl = clamp(Math.round(+v) || 1, 1, JOB_MAX);
       c.jlv = jl;
       c.jxp = 0;
+      let n = skillTotal(jl) - skillSpent(c);
+      if (n < 0) {
+        c.sk = {};
+        n = skillTotal(jl);
+      }
+      c.skp = n;
     } else if (what === "trial") {
       const k = jobCheck(c, v === 1 ? 1 : 0);
       if (k) c.jq = { ...c.jq, [k.q.key]: k.q.need };
     } else if (what === "job") {
-      v = clamp(v, 0, 3);
+      v = clamp(v, 0, 4);
       if (c.level < JOB_LEVEL[v]) this.gmDo("level", JOB_LEVEL[v]);
-      if (v !== c.job) {
-        c.jlv = 1;
-        c.jxp = 0;
-      }
+      if (jobLevel(c) < JOB_REQ[v]) this.gmDo("jobLv", JOB_REQ[v]);
       c.job = v;
       if (v && c.line !== 0 && c.line !== 1) c.line = 0;
-    } else if (what === "line") c.line = v === 1 ? 1 : 0;
+    } else if (what === "line") {
+      c.line = v === 1 ? 1 : 0;
+      if (!JOB_LINES[c.cls][c.line].br[c.br]) c.br = 0;
+    } else if (what === "br") c.br = JOB_LINES[c.cls][c.line === 1 ? 1 : 0].br[v] ? v : 0;
     else if (what === "zeny") c.gold = clamp(Math.floor(+v) || 0, 0, 999999999);
     else if (what === "heal") {
       if (p.state === "dead") this.respawn();
@@ -20589,8 +22693,15 @@ Object.assign(Game.prototype, {
       p.potQ = p.potE = 0;
     } else if (what === "god") this.gm.god = !!v;
     else if (what === "speed") this.gm.speed = clamp(+v || 1, 0.5, 5);
-    else if (what === "ways") c.way = { hub: 1, ...Object.fromEntries(ZONE_KEYS.map((z) => [z, 1])) };
-    else if (what === "day") this.day = v;
+    else if (what === "ways") {
+      c.way = { hub: 1, ...Object.fromEntries(ZONE_KEYS.map((z) => [z, 1])) };
+      c.wp = Object.fromEntries(
+        ZONE_KEYS.flatMap((z) => [
+          [z, 1],
+          [z + "2", 1],
+        ])
+      );
+    } else if (what === "day") this.day = v;
     else if (what === "clear") {
       for (const e of [...this.enemies])
         if (!e.boss && !e.dead && !e.puppet && hyp(e.x - p.x, e.y - p.y) < 1200) {
@@ -20658,6 +22769,11 @@ Object.assign(Game.prototype, {
       if (this.rift) this.leaveRift(true);
       if (k === "mvp") this.enterMvp(v, true);
       else this.enterRift(clamp(Math.round(+v) || 1, 1, 50));
+      return;
+    }
+    if (k === "dg") {
+      if (this.rift) this.leaveRift(true);
+      this.enterDungeon(v.replace("!", ""), v.endsWith("!"), { free: true });
       return;
     }
     if (this.rift) this.leaveRift(true);
@@ -20942,6 +23058,97 @@ const SKILL_FX = {
           blast(z.x, z.y, 165 * K, { c: 6.2 * k, kind: "shadow", kb: 60, heavy: true }, "#a06aff", true);
         }
       },
+    });
+  },
+  drive({ g, w, a, v, k, K, pose }) {
+    pose(0.55, true);
+    for (let i = 0; i < 5; i++)
+      g.after(0.04 + i * 0.1, () => {
+        const A = v ? a : g.p.aim;
+        g.sfx("swing", w, 0.8);
+        g.fx.beam(
+          w.x + Math.cos(A) * 20,
+          w.y + Math.sin(A) * 16,
+          26,
+          w.x + Math.cos(A) * 205 * K,
+          w.y + Math.sin(A) * 205 * K,
+          26,
+          i % 2 ? "#ffe0a0" : "#ffb870",
+          0.16,
+          9
+        );
+        if (!v) {
+          g.arcHit(w.x, w.y, A, 210 * K, 0.32, { c: 1.25 * k, kind: "phys", kb: 16, heavy: i === 4 });
+          g.fx.shake(0.08);
+        }
+      });
+  },
+  overcharge({ g, w, v, k }) {
+    w.castT = 0.35;
+    g.sfx("forge", w);
+    g.fx.ring(w.x, w.y, 10, 120, 0.5, "#ffb347", 14);
+    g.fx.burst(w.x, w.y, 24, 26, "#ffb347", { sp: 170, up: 240, s: 9 });
+    if (!v) {
+      g.chargeK = 20 * k;
+      g.buff("charge", 10);
+    }
+  },
+  icestorm({ g, w, tx, ty, v, k, K, blast }) {
+    w.castT = 0.6;
+    g.sfx("wave", w);
+    g.fx.ring(tx, ty, 20, 175 * K, 0.7, "#bfeaff", 12);
+    for (let i = 0; i < 8; i++)
+      g.after(0.25 + i * 0.2, () => {
+        const q = R() * TAU,
+          r = Math.sqrt(R()) * 140 * K,
+          x = tx + Math.cos(q) * r,
+          y = ty + Math.sin(q) * r;
+        g.fx.beam(x - 30, y, 380, x, y, 4, "#d8f4ff", 0.2, 10);
+        g.sfx("knives", { x, y }, 0.8);
+        blast(x, y, 78 * K, { c: 1.4 * k, kind: "arcane", el: "water", chill: 3, kb: 10 }, "#a8e4ff");
+      });
+  },
+  aegis({ g, w, v, k }) {
+    w.castT = 0.4;
+    g.sfx("ward", w);
+    g.fx.ring(w.x, w.y, 10, 280, 0.7, "#fff0b8", 16);
+    if (v && !(g.inParty(w.id) && g.p && hyp(g.p.x - w.x, g.p.y - w.y) < 300)) return;
+    g.aegisK = Math.min(45, 25 * k);
+    g.buff("aegis", 8);
+  },
+  reaper({ g, w, a, v, k, K, pose }) {
+    pose(0.62, true);
+    for (let i = 0; i < 8; i++)
+      g.after(0.03 + i * 0.07, () => {
+        const A = (v ? a : g.p.aim) + rnd(-0.5, 0.5);
+        g.sfx("knives", w, 0.7);
+        g.fx.slash(w.x, w.y, 26, A, 112 * K, 1.1, 0.14, i % 2 ? "#ff9ad8" : "#d8c0ff", i % 2 ? 1 : -1, 1.3);
+        if (!v) g.arcHit(w.x, w.y, g.p.aim, 116 * K, 1, { c: 0.85 * k, kind: "shadow", kb: 6, heavy: i === 7 });
+      });
+  },
+  snipe({ g, w, a, v, k, K, pose }) {
+    pose(0.4);
+    g.sfx("bolt", w);
+    const x = w.x,
+      y = w.y;
+    g.after(0.12, () => {
+      g.sfx("wave", w);
+      g.fx.beam(x, y, 28, x + Math.cos(a) * 720, y + Math.sin(a) * 720, 28, "#fff0b0", 0.32, 9);
+      if (v) return;
+      const c = Math.cos(a),
+        s = Math.sin(a);
+      for (const e of [...g.enemies])
+        if (
+          g.alive(e) &&
+          !e.hidden &&
+          g.parts(e, (ex, ey, r) => {
+            const u = (ex - x) * c + (ey - y) * s,
+              q = -(ex - x) * s + (ey - y) * c;
+            return u > -r && u < 720 + r && Math.abs(q) < 24 * K + r;
+          })
+        )
+          g.hit(e, { c: 4.8 * k, kind: "phys", kb: 60, heavy: true, ang: a });
+      g.fx.push(a + Math.PI, 8);
     });
   },
   mend({ g, w, v, k }) {
@@ -21244,20 +23451,20 @@ Object.assign(Game.prototype, {
 
   /* ===== job levels, skill points, hotbar ===== */
   gainJob(v) {
-    const c = this.c,
-      t = c.job || 0;
+    const c = this.c;
     if (!(v > 0)) return;
-    if (c.jlv >= JOB_CAP[t]) {
+    if (c.jlv >= JOB_MAX) {
       c.jxp = 0;
       return;
     }
     c.jxp += v;
     let up = 0;
-    while (c.jlv < JOB_CAP[t] && c.jxp >= jobXpNeed(t, c.jlv)) {
-      c.jxp -= jobXpNeed(t, c.jlv);
+    while (c.jlv < JOB_MAX && c.jxp >= jobXpNeed(c.jlv)) {
+      c.jxp -= jobXpNeed(c.jlv);
       c.jlv++;
-      c.skp++;
-      up++;
+      const n = skillTotal(c.jlv) - skillTotal(c.jlv - 1);
+      c.skp += n;
+      up += n;
     }
     if (!up) return;
     this.toast(`Job Lv ${c.jlv}. +${up} skill point${up > 1 ? "s" : ""}`, "quest");
@@ -21291,25 +23498,24 @@ Object.assign(Game.prototype, {
       B = barOf(c),
       j = B.indexOf(id),
       p = this.p;
-    if (j < 0 || i < 0 || i > 3 || i === j) return;
+    if (j < 0 || i < 0 || i > 4 || i === j) return;
     [B[i], B[j]] = [B[j], B[i]];
     c.bar = B;
     if (p) for (const L of [p.cds, p.cdm]) [L[i + 6], L[j + 6]] = [L[j + 6], L[i + 6]];
     this.act("click", true);
   },
-  /* A strong hero in the Caverns doesn't raise the monsters past a friend who came along. */
+  /* A strong hero doesn't raise the monsters past a friend who came along. */
   campLevel() {
     const c = this.c,
       p = this.p;
-    if (c.level <= 30) return c.level;
-    return Math.max(30, Math.min(c.level, ...this.net.mates.filter((m) => hyp(m.x - p.x, m.y - p.y) < 1700).map((m) => m.level)));
+    return Math.max(1, Math.min(c.level, ...this.net.mates.filter((m) => hyp(m.x - p.x, m.y - p.y) < 1700).map((m) => m.level)));
   },
 
   /* ===== trials ===== */
   trialStep(kind, target, zone, n) {
     const c = this.c,
       t = (c.job || 0) + 1;
-    if (t > 3) return;
+    if (t > 4) return;
     let any = false;
     for (const l of openLines(c)) {
       const q = jobTrial(c, l, t),
@@ -21326,7 +23532,7 @@ Object.assign(Game.prototype, {
       c.jq = { ...c.jq, [q.key]: Math.min(q.need, have + n) };
       if (have + n >= q.need) {
         this.toast(`Trial complete: ${q.title}`, "quest");
-        this.say("system", "", `Trial complete: ${q.title}. It opens ${JOB_LINES[c.cls][l].names[t]}.`);
+        this.say("system", "", `Trial complete: ${q.title}. It opens ${lineName(c.cls, l, t, c.br)}.`);
         this.snd.play("quest");
         this.jobPing();
         this.persist(true);
@@ -21349,7 +23555,13 @@ Object.assign(Game.prototype, {
     this.react("gz", 4);
     if (this.net.on) {
       this.jobOut = [
-        { tier: n, line: c.line === 1 ? 1 : 0, n: Date.now().toString(36) + Math.floor(R() * 1e6).toString(36), at: Date.now() },
+        {
+          tier: n,
+          line: c.line === 1 ? 1 : 0,
+          b: c.br || 0,
+          n: Date.now().toString(36) + Math.floor(R() * 1e6).toString(36),
+          at: Date.now(),
+        },
       ];
       this.sendJob();
     }
@@ -21363,7 +23575,7 @@ Object.assign(Game.prototype, {
       this.jobOut = [];
       return;
     }
-    if (N.joined && this.gmPost("job_up", { tier: q.tier, line: q.line, n: q.n })) {
+    if (N.joined && this.gmPost("job_up", { tier: q.tier, line: q.line, b: q.b, n: q.n })) {
       this.jobOut = [];
       return;
     }
@@ -21374,13 +23586,13 @@ Object.assign(Game.prototype, {
     const m = p && this.net.peers.get(p.id),
       t = p && p.tier,
       l = p && p.line;
-    if (!m || !m.name || ![1, 2, 3].includes(t) || ![0, 1].includes(l) || !cleanText(p.n, 30) || this.once("j", p)) return;
+    if (!m || !m.name || ![1, 2, 3, 4].includes(t) || ![0, 1].includes(l) || !cleanText(p.n, 30) || this.once("j", p)) return;
     /* The same job from the same hero is news once in ten minutes, whatever the message says. */ if (
       !this.may("job" + t + l, m.hero, 1, 600000) ||
       !this.may("jobs", m.hero, 2, 60000)
     )
       return;
-    const name = JOB_LINES[m.cls][l].names[t];
+    const name = lineName(m.cls, l, t, [1, 2].includes(p.b) ? p.b : 0);
     this.say("system", "", `${m.name} has advanced to ${name}!`);
     this.toast(`${m.name} has advanced to ${name}!`, "quest");
     this.snd.play("quest");
@@ -21410,7 +23622,7 @@ Object.assign(Game.prototype, {
     if (!/^job/.test(key || "")) return by.call(this, key);
     const c = this.c,
       t = (c.job || 0) + 1,
-      q = t <= 3 && openLines(c).includes(+key[3]) ? jobTrial(c, +key[3], t) : null;
+      q = t <= 4 && openLines(c).includes(+key[3]) ? jobTrial(c, +key[3], t) : null;
     return !q || trialHave(c, q) >= q.need
       ? null
       : { ...q, id: key + t, kind: q.kind === "mvp" ? (q.zone === "rift" ? "dungeon" : "boss") : q.kind };
@@ -21642,12 +23854,13 @@ const partyRow = (r) => {
         name: cleanText(r[1], 16) || "Wanderer",
         cls,
         level: Math.round(num(r[3], 1, MAX_LEVEL, 1)),
-        job: Math.round(num(r[4], 0, 3)),
+        job: Math.round(num(r[4], 0, 4)),
         line: r[5] === 1 ? 1 : 0,
+        br: r[6] === 1 || r[6] === 2 ? r[6] : 0,
       }
     : null;
 };
-const partyRows = (L) => L.map((m) => [m.h, m.name, m.cls, m.level, m.job, m.line]);
+const partyRows = (L) => L.map((m) => [m.h, m.name, m.cls, m.level, m.job, m.line, m.br || 0]);
 /* A list from a save or the network, or null if it makes no sense. */
 function fixParty(o) {
   if (!o || typeof o !== "object") return null;
@@ -21656,7 +23869,7 @@ function fixParty(o) {
     seen = new Set(),
     L = (Array.isArray(o.L) ? o.L : [])
       .slice(0, PARTY_MAX)
-      .map((m) => partyRow(Array.isArray(m) ? m : m && [m.h, m.name, m.cls, m.level, m.job, m.line]))
+      .map((m) => partyRow(Array.isArray(m) ? m : m && [m.h, m.name, m.cls, m.level, m.job, m.line, m.br]))
       .filter((m) => m && !seen.has(m.h) && seen.add(m.h));
   return id && L.some((m) => m.h === lead) ? { id, lead, v: Math.round(num(o.v, 0, 1e9)), mode: o.mode === 1 ? 1 : 0, L } : null;
 }
@@ -21666,7 +23879,7 @@ Object.assign(Game.prototype, {
   },
   myRow() {
     const c = this.c;
-    return { h: this.myHero(), name: c.name, cls: c.cls, level: c.level, job: c.job || 0, line: c.line === 1 ? 1 : 0 };
+    return { h: this.myHero(), name: c.name, cls: c.cls, level: c.level, job: c.job || 0, line: c.line === 1 ? 1 : 0, br: c.br || 0 };
   },
   leads() {
     const P = this.c && this.c.party;
@@ -21806,7 +24019,7 @@ Object.assign(Game.prototype, {
     const r = this.myRow(),
       i = P.L.findIndex((x) => x.h === r.h);
     if (i < 0 || JSON.stringify(P.L[i]) === JSON.stringify(r)) return;
-    const job = P.L[i].job !== r.job || P.L[i].line !== r.line;
+    const job = P.L[i].job !== r.job || P.L[i].line !== r.line || P.L[i].br !== r.br;
     P.L = P.L.map((x, k) => (k === i ? r : x));
     this.changed();
     if (job && P.L.length > 1) this.partySend({ t: "me", p: P.id, me: partyRows([r])[0] });
@@ -22153,6 +24366,18 @@ Object.assign(Game.prototype, {
       this.takeKills(m, p);
       return;
     }
+    if (p.t === "warp") {
+      if (m.hero === P.lead) this.warpAsk(m, p);
+      return;
+    }
+    if (p.t === "dgo") {
+      if (m.hero === P.lead) this.dgAsk(m, p);
+      return;
+    }
+    if (p.t === "run") {
+      this.dgTake(m, p);
+      return;
+    }
     if (p.t === "bye" && this.leads()) {
       this.partySet(this.partyPush(P.L.filter((x) => x.h !== m.hero)));
       this.toast(`${m.name} left the party`, "info");
@@ -22261,7 +24486,7 @@ const playerId = (h) =>
 
 /* ---- Auto-attack, and walking to a quest by itself ---- */
 const WALK_CELL = 48,
-  WALK_N = 220,
+  WALK_N = 300,
   AUTO_REACH = { bladeweaver: 84, pyromancer: 460, shadowstalker: 390 };
 Object.assign(Game.prototype, {
   setAuto(on) {
@@ -22360,7 +24585,7 @@ Object.assign(Game.prototype, {
     if (why) this.toast(why, "info");
   },
   arriveAt(q, s) {
-    if (q.kind === "craft" || q.kind === "dungeon") return 74;
+    if (q.kind === "craft" || q.kind === "dungeon" || q.kind === "dgn") return 74;
     if (s.boss && s.home) return 300;
     if (s.def) return Math.min(230, AUTO_REACH[this.c.cls] * 0.85);
     if (q.kind === "boss") return 340;
@@ -22574,6 +24799,306 @@ Object.assign(Game.prototype, {
       dy = n.y - p.y,
       l = hyp(dx, dy) || 1;
     return { x: dx / l, y: dy / l };
+  },
+});
+
+/* ---- The wider world: waypoints, Kafra Warp, treasure chests, bounty boards, party summons ---- */
+/* Pages from before the world grew have another map, so this one meets in rooms of its own. */
+const WORLD_ROOM = "_w3";
+RealtimeChannel = class extends RealtimeChannel {
+  constructor(url, key, topic, id, on) {
+    super(url, key, topic + WORLD_ROOM, id, on);
+  }
+};
+RelayLink = class extends RelayLink {
+  constructor(url, shard, id, on) {
+    super(url, shard + WORLD_ROOM, id, on);
+  }
+};
+Object.assign(Game.prototype, {
+  /* ===== finding things ===== */
+  discover(z) {
+    const c = this.c,
+      p = this.p,
+      w = this.world;
+    if (ZONES[z] && z !== "hub" && z !== "rift" && !c.way[z]) {
+      c.way = { ...c.way, [z]: 1 };
+      this.toast(`Kafra Warp unlocked: ${ZONES[z].name}`, "quest");
+      this.snd.play("quest");
+      this.changed();
+      this.persist(true);
+    }
+    for (const k in w.way) {
+      if (k === "hub" || (c.wp && c.wp[k]) || hyp(p.x - w.way[k].x, p.y - w.way[k].y) > 190) continue;
+      c.wp = { ...c.wp, [k]: 1 };
+      this.toast(`Waypoint found: ${placeName(k)}`, "quest");
+      this.snd.play("quest");
+      this.zoneCheck(placeZone(k));
+      this.changed();
+      this.persist(true);
+    }
+  },
+  zoneCheck(z) {
+    if (!zoneDone(this.c, z)) return;
+    this.banner(`${ZONES[z].name} complete`, `${ZONE_BONUS[z][1]} for good, and free Kafra Warps here`, "level");
+    this.say("system", "", `${ZONES[z].name} complete: ${ZONE_BONUS[z][1]}, and free warps to it.`);
+    this.snd.play("level");
+    this.recalc();
+  },
+  /* Only chests near the hero exist as objects. */
+  placeChests() {
+    const c = this.c,
+      p = this.p,
+      w = this.world;
+    if (!w.mapChests) return;
+    this.chests = this.chests.filter((h) => !h.map || (hyp(h.x - p.x, h.y - p.y) < 1700 && (h.open ? this.time - h.at < 6 : true)));
+    for (const o of w.mapChests)
+      if (!(c.mc && c.mc[o.map]) && hyp(o.x - p.x, o.y - p.y) < 1400 && !this.chests.some((h) => h.map === o.map))
+        this.chests.push({ ...o, open: false, i: 0, t: 1, tier: 0 });
+  },
+  openMapChest(h) {
+    const c = this.c,
+      z = h.zone,
+      L = ZONES[z].min;
+    if (c.mc && c.mc[h.map]) return;
+    h.open = true;
+    h.at = this.time;
+    c.mc = { ...c.mc, [h.map]: 1 };
+    const f = zoneFound(c, z),
+      gold = Math.round(120 + L * 46),
+      n = 2 + ZONE_KEYS.indexOf(z),
+      kind = +h.map.split(".")[1] % 3;
+    c.gold += gold;
+    this.snd.play("chest");
+    this.fx.flash(h.x, h.y, 14, 170, "#ffd98a", 0.5);
+    this.fx.burst(h.x, h.y, 14, 44, "#ffd98a", { sp: 210, up: 330, s: 9 });
+    let what;
+    if (kind === 0) {
+      c.mats.oridecon += n;
+      c.mats.elunium += n;
+      what = `${n} Oridecon and ${n} Elunium`;
+    } else if (kind === 1) {
+      c.pots.hp += 5;
+      c.pots.en += 3;
+      this.buff("elixir", 60);
+      this.buff("shrine", 60);
+      what = "8 potions and a minute of strength and speed";
+    } else {
+      c.mats[L > 40 ? "hd" : "enriched"] += 1;
+      c.mats.essence += 6 + n * 2;
+      what = `${L > 40 ? "an HD" : "an Enriched"} catalyst and ${6 + n * 2} essence`;
+    }
+    this.toast(`Treasure: ${fmt(gold)} Zeny, ${what}`, "quest");
+    this.say("system", "", `${ZONES[z].name}: chest ${f.chest} of ${CHESTS} found.`);
+    this.gainXp(xpNeed(Math.min(c.level, ZONES[z].max)) * 0.08);
+    this.zoneCheck(z);
+    this.changed();
+    this.persist(true);
+  },
+
+  /* ===== Kafra Warp ===== */
+  spotOf(k) {
+    const w = this.reach || this.world;
+    if (k === "hub") return { x: w.spawn.x, y: w.spawn.y };
+    if (k.startsWith("dg:")) {
+      const d = w.gates.find((x) => x.id === k.slice(3));
+      return d && { x: d.x, y: d.y + 86 };
+    }
+    const q = w.way[k];
+    return q && { x: q.x, y: q.y + 40 };
+  },
+  /* o.quiet: no window changes and no summon question. Returns true if it happened. */
+  warp(k, o = {}) {
+    const no = (t) => {
+        this.toast(t, "warn");
+        this.snd.play("deny");
+        return false;
+      },
+      p = this.p,
+      c = this.c;
+    if (!p || !c || typeof k !== "string") return false;
+    if (p.state === "dead") return no("You can't travel right now");
+    if (this.rift) return no("Kafra Warp doesn't reach inside a dungeon. Leave it first.");
+    if (this.combat > 0) return no("You can't travel while in combat");
+    const z = placeZone(k),
+      s = z && this.spotOf(k);
+    if (!s) return false;
+    if (!placeOpen(c, k))
+      return no(
+        k.startsWith("dg:")
+          ? `${placeName(k)} opens at Base Lv ${dungeonBy(k.slice(3)).lv}`
+          : `${placeName(k)} is locked. Visit it, or reach Base Lv ${ZONES[z].min + (/2$/.test(k) ? 8 : 0)}.`
+      );
+    const fee = warpFee(c, k);
+    if (c.gold < fee) return no(`This warp costs ${fmt(fee)} Zeny. You have ${fmt(c.gold)}.`);
+    c.gold -= fee;
+    this.stopPath();
+    this.fx.flash(p.x, p.y, 26, 160, "#ffd98a", 0.4);
+    p.x = p.px = s.x;
+    p.y = p.py = s.y;
+    p.vx = p.vy = 0;
+    p.inv = Math.max(p.inv, 1.5);
+    for (const q of p.cape) {
+      q.x = p.x;
+      q.y = p.y;
+    }
+    this.arrive = this.time;
+    this.net.force = true;
+    this.bots = this.bots.filter((b) => hyp(b.x - p.x, b.y - p.y) < 1500);
+    this.view.snap();
+    this.snd.play("portal");
+    this.after(0.05, () => {
+      this.fx.ring(p.x, p.y, 10, 130, 0.6, "#ffd98a", 14);
+      this.fx.flash(p.x, p.y, 26, 170, "#ffd98a", 0.5);
+    });
+    this.toast(fee ? `Kafra Warp: ${placeName(k)} (${fmt(fee)} Zeny)` : `Kafra Warp: ${placeName(k)}`, "info");
+    this.changed();
+    this.persist(true);
+    if (o.quiet) return true;
+    this.sig.modal.set(null);
+    if (this.leads() && this.partyNear().length) this.sig.offer.set({ kind: "summon", k, at: Date.now() });
+    return true;
+  },
+  /* Party members in the shard, besides this hero. */
+  partyNear() {
+    const P = this.c && this.c.party;
+    return P
+      ? P.L.filter((x) => x.h !== this.myHero())
+          .map((x) => this.partyPeer(x.h))
+          .filter(Boolean)
+      : [];
+  },
+  summonParty(k) {
+    this.sig.offer.set(null);
+    if (!this.leads() || !this.may("summon", "", 2, 15000)) return this.partyNo("Give them a moment to answer");
+    if (!this.partySend({ t: "warp", p: this.c.party.id, z: k })) return this.partyNo("Nobody from your party can be reached right now");
+    this.toast("Warp invite sent to your party", "info");
+    return true;
+  },
+  warpAsk(m, p) {
+    const k = cleanText(p.z, 24),
+      z = placeZone(k);
+    if (!z || !this.spotOf(k) || this.rift || !this.may("warp", m.hero, 1, 6000)) return;
+    this.sig.offer.set({ kind: "warp", k, from: m.name, at: Date.now() });
+    this.say("system", "", `${m.name} summons the party to ${placeName(k)}.`);
+    this.snd.play("quest");
+  },
+  answerOffer(yes) {
+    const o = this.sig.offer.v;
+    if (!o) return false;
+    this.sig.offer.set(null);
+    this.snd.play("click");
+    if (!yes) return false;
+    if (o.kind === "summon") return this.summonParty(o.k);
+    if (o.kind === "warp") return this.warp(o.k);
+    if (o.kind === "dungeon") return this.enterDungeon(o.d, o.hard, { run: o.run, seed: o.seed });
+    return false;
+  },
+  offerTick() {
+    const o = this.sig.offer.v;
+    if (o && Date.now() - o.at > (o.kind === "summon" ? 20000 : 45000)) this.sig.offer.set(null);
+  },
+
+  /* ===== zone bounty boards ===== */
+  /* Always the same work, always worth doing again. Far below your level it teaches little. */
+  edenTasks(z) {
+    const c = this.c,
+      Z = ZONES[z],
+      L = clamp(c.level, Z.min, Z.max),
+      k = c.level > Z.max + 5 ? 0.2 : 1,
+      T = [...new Set(ZONE_MOBS[z])].slice(0, 4).map((t) => {
+        const big = ENEMIES[t].hp > 2,
+          n = big ? 6 : 12;
+        return {
+          id: `eden.${z}.${t}`,
+          kind: "kill",
+          zone: z,
+          target: t,
+          need: n,
+          title: `Hunt: ${ENEMIES[t].plural}`,
+          text: `Defeat ${n} ${ENEMIES[t].plural}.`,
+          xp: 0.75 * k,
+          gold: Math.round((60 + L * 26) * (big ? 1.3 : 1)),
+          coins: 1,
+        };
+      });
+    T.push(
+      {
+        id: `eden.${z}.elite`,
+        kind: "bounty",
+        zone: z,
+        target: "elite",
+        need: 3,
+        title: "Hunt: Elites",
+        text: `Defeat 3 elites in ${Z.name}.`,
+        xp: 1.1 * k,
+        gold: Math.round(90 + L * 40),
+        coins: 2,
+      },
+      {
+        id: `eden.${z}.mini`,
+        kind: "mini",
+        zone: z,
+        target: "any",
+        need: 1,
+        title: "Wanted: a named monster",
+        text: `Find and defeat one of ${RARES[z].map((r) => r[0]).join(", ")}.`,
+        xp: 1.6 * k,
+        gold: Math.round(160 + L * 70),
+        coins: 4,
+      }
+    );
+    return T;
+  },
+  takeEden(z, id) {
+    const c = this.c,
+      t = this.edenTasks(z).find((x) => x.id === id);
+    if (!t || c.bounties.some((b) => b.id === id)) return false;
+    if (c.bounties.filter((b) => b.coins).length >= 3) {
+      this.toast("You can carry 3 board hunts at a time", "warn");
+      this.snd.play("deny");
+      return false;
+    }
+    c.bounties = [...c.bounties, { ...t, have: 0 }];
+    this.snd.play("quest");
+    this.changed();
+    this.persist(true);
+    return true;
+  },
+  buyCoins(id) {
+    const c = this.c,
+      o = COIN_SHOP.find((x) => x.id === id),
+      no = (t) => {
+        this.toast(t, "warn");
+        this.snd.play("deny");
+        return false;
+      };
+    if (!o) return false;
+    if ((c.coins || 0) < o.cost) return no("You need more Kafra Coins");
+    const gear = o.id === "gear" || o.id === "suit";
+    if (gear && c.bag.length >= BAG_SIZE) return no("Your bag is full");
+    c.coins -= o.cost;
+    if (gear) {
+      const it = rollItem({
+        cls: c.cls,
+        slot: o.id === "gear" ? "weapon" : pick(["armor", "helm", "boots", "ring", "relic"]),
+        ilvl: c.level + 2,
+        min: 2,
+        max: 3,
+        luck: 0.4,
+      });
+      if (o.id === "gear") {
+        it.nm |= 1;
+        nameItem(it);
+      }
+      this.gain(it);
+    } else {
+      const n = o.id === "oridecon" || o.id === "elunium" ? 3 : 1;
+      c.mats[o.id] += n;
+      this.toast(`+${n} ${MAT_NAME[o.id]}`, "mat");
+    }
+    this.act("gold", true);
+    return true;
   },
 });
 
@@ -22928,8 +25453,21 @@ class View {
       for (const b in BUILD) Z[0].push(() => Bld(b));
       if (this.Q.wash) Z[0].push(() => washSpr(this.Q.wash > 0.7 ? 1 : 0, 1));
       if (this.Q.fog) for (const z in TINT) if (TINT[z].fog) Z[0].push(() => fogSpr(TINT[z].fog));
-      for (const f of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) for (const e in EART) Z[1].push(() => enemyFrame(e, f));
-      for (const e in WYRM) for (const q of ["head", "headO", "seg", "seg2", "tail"]) Z[1].push(() => wyrmPart(e, q));
+    }
+    /* Only the creatures of the zone the hero is in, or is about to go to: with six zones, all of them would be too much for a phone. */
+    if (stage === 1) {
+      const g = this.g,
+        w = g.world,
+        z0 = w.kind === "rift" ? w.theme : g.p ? w.zoneAt(g.p.x, g.p.y) : "hub",
+        z = ZONE_MOBS[z0] ? z0 : [...ZONE_KEYS].reverse().find((k) => g.c.level >= ZONES[k].min) || "fields";
+      if (Z.z !== z) {
+        Z.z = z;
+        Z[1] = [];
+        Z[1].i = 0;
+        const b = ZONE_BOSS[z];
+        for (let f = 0; f < 12; f++) for (const e of new Set(ZONE_MOBS[z])) Z[1].push(() => enemyFrame(e, f));
+        if (WYRM[b]) for (const q of ["head", "headO", "seg", "seg2", "tail"]) Z[1].push(() => wyrmPart(b, q));
+      }
     }
     const L = Z[stage],
       t0 = performance.now();
@@ -22996,7 +25534,7 @@ class View {
           solid: true,
         })
       );
-    if (W.woods + W.hub > 0.4) {
+    if (W.woods + W.hub + W.fields > 0.4) {
       mote(9, ["#ffe9a0", "#fff6d0", "#ffd98a"]);
       if (night > 0.35)
         spawn(night * 8, (x, y) =>
@@ -23021,6 +25559,20 @@ class View {
           sw: 46,
           a: 0.95,
         })
+      );
+    }
+    if (W.frost > 0.4)
+      spawn(26, (x, y) =>
+        F.add(x, y - 30, rnd(90, 170), rnd(-26, -6), rnd(4, 16), -34, rnd(2.6, 4.2), rnd(3, 6), 2, moteSpr("#ffffff"), {
+          solid: true,
+          sw: 40,
+          a: 0.9,
+        })
+      );
+    if (W.obsid > 0.4) {
+      mote(8, ["#e0a8ff", "#ff9ad0", "#c890ff"]);
+      spawn(3, (x, y) =>
+        F.add(x, y, 4, rnd(-4, 4), rnd(-4, 4), rnd(14, 30), rnd(2, 3.6), 8, 2, Art.spark(pick(["#d07aff", "#ff7ab8"])), { sw: 16, a: 0.8 })
       );
     }
     if (W.cavern > 0.4 || W.rift) {
@@ -23231,7 +25783,7 @@ class View {
       } else if (vis(e.rx, e.ry, 110, 150)) add(4, e.ry, e);
     }
     for (const o of g.items) if (vis(o.x, o.y, 40, 60)) add(7, o.y, o);
-    for (const h of g.chests) add(8, h.y, h);
+    for (const h of g.chests) if (vis(h.x, h.y, 60, 160)) add(8, h.y, h);
     for (const z of g.zones) if (z.kind === "echo" || z.kind === "phantom") add(9, z.y, z);
     add(10, py, p);
     if (w.kind === "rift" && w.gate) add(11, w.gatePos.y, w.gatePos);
@@ -23240,7 +25792,7 @@ class View {
     /* ---- shadows ---- */
     const dayT = clamp((g.day - 0.25) / 0.5, 0, 1),
       sun = g.day > 0.25 && g.day < 0.75,
-      inside = (W.cavern || 0) + (W.rift || 0),
+      inside = (W.cavern || 0) + (W.rift || 0) + (W.obsid || 0) * 0.6,
       sx = sun ? lerp(-1.25, 1.25, dayT) : 0.75,
       sy = sun ? 0.22 + Math.abs(dayT - 0.5) * 0.36 : 0.36,
       sa = (sun ? 0.17 + Math.sin(dayT * Math.PI) * 0.14 : 0.16) * (1 - inside * 0.4),
@@ -23285,6 +25837,8 @@ class View {
     }
     if (p.state !== "dead") sh(px, py, 22, p.rz);
     c.globalAlpha = 1;
+    this.auraFloor(c, px, py);
+    if (w.gates) for (const o of w.gates) if (vis(o.x, o.y, 120, 220)) this.portal(c, o.x, o.y * TILT, 0.8);
     /* rune circles under elites, target ring, portal and shrine */
     for (const e of g.enemies)
       if (e.elite && !e.dead && vis(e.rx, e.ry, 60))
@@ -23859,7 +26413,7 @@ class View {
     let np = 0;
     const W = this.W,
       w = this.g.world,
-      a = (W.woods || 0) + (W.hub || 0);
+      a = (W.woods || 0) + (W.hub || 0) + (W.fields || 0);
     if (a < 0.15 || w.kind !== "reach") return;
     const S = 58,
       d = this.Q.grass,
@@ -23877,8 +26431,11 @@ class View {
         if (ok === undefined) {
           const r = hyp(x, y);
           ok =
-            w.zoneAt(x, y) === "woods" || (r < HUB_R + 20 && r > 350)
-              ? w.roadDist(x, y) > 50 && w.solid(x, y) > 24 && w.biome(x, y, this.gb || (this.gb = {})) && this.gb.woods + this.gb.hub > 0.7
+            KIN[w.zoneAt(x, y)] === "woods" || (r < HUB_R + 20 && r > 350)
+              ? w.roadDist(x, y) > 50 &&
+                w.solid(x, y) > 24 &&
+                w.biome(x, y, this.gb || (this.gb = {})) &&
+                this.gb.woods + this.gb.hub + this.gb.fields > 0.7
                 ? 1
                 : 0
               : 0;
@@ -23981,7 +26538,7 @@ class View {
     let tr = 0,
       tg = 0,
       tb = 0;
-    for (const b of ["hub", "woods", "ash", "cavern", "rift"]) {
+    for (const b of [...BIOMES, "rift"]) {
       const w = W[b] || 0;
       if (!w) continue;
       const A = TINT[b].amb,
@@ -24174,6 +26731,7 @@ class View {
       if (this.vis(q.x, q.y, (q.r || q.len || 0) + 40)) this.teleShape(c, q, true);
       if (q.fall) this.falling(c, q);
     }
+    this.auraGlow(c, G);
     /* nodes, loot beams, npc lamps */
     for (const d of D) {
       const o = d.o;
@@ -24620,7 +27178,7 @@ class View {
   fog(c, CW, CH, W, dt) {
     const n = this.Q.fog;
     this.fogT += dt;
-    const z = ["rift", "cavern", "ash", "woods", "hub"].reduce((a, b) => ((W[b] || 0) > (W[a] || 0) ? b : a), "hub"),
+    const z = ["rift", ...BIOMES].reduce((a, b) => ((W[b] || 0) > (W[a] || 0) ? b : a), "hub"),
       D = 8,
       hw = Math.ceil(CW / D),
       hh = Math.ceil(CH / D),
@@ -24689,7 +27247,7 @@ class View {
   rays(c, CW, CH, W, gain) {
     const n = this.Q.rays;
     if (!n) return 0;
-    const inside = (W.cavern || 0) + (W.rift || 0),
+    const inside = (W.cavern || 0) + (W.rift || 0) + (W.obsid || 0),
       day = clamp((this.amb[0] - 0.72) / 0.25, 0, 1),
       str = lerp(day, 0.62, clamp(inside, 0, 1));
     if (str < 0.05) return 0;
@@ -24748,6 +27306,9 @@ class View {
         hub: ["#a9c4d6", "#e6e4d8", "#fffaf0"],
         ash: ["#e0a98c", "#f8dcb0", "#fff4dc"],
         cavern: ["#9f94c8", "#dccbe4", "#fff6ff"],
+        fields: ["#a4c8dc", "#eee8d0", "#fffdf0"],
+        frost: ["#9ab8d6", "#dceaf6", "#ffffff"],
+        obsid: ["#6a5a86", "#b092bc", "#f0d8f4"],
       }[z],
       k = this.k;
     const l = c.createLinearGradient(0, 0, 0, H);
@@ -25565,7 +28126,7 @@ const islandSpr = (z, v) =>
       66,
       (g) => {
         const q = seeded(70 + v),
-          C = z === "ash" ? [PAL.basalt, PAL.leaf[4]] : z === "cavern" ? [PAL.cave, PAL.leaf[3]] : [PAL.stone, PAL.leaf[0]],
+          C = KIN[z] === "ash" ? [PAL.basalt, PAL.leaf[4]] : KIN[z] === "cavern" ? [PAL.cave, PAL.leaf[3]] : [PAL.stone, PAL.leaf[0]],
           w = 36 + q() * 24;
         g.beginPath();
         g.moveTo(-w, 0);
@@ -25675,6 +28236,97 @@ const ETOP = {
   stalker: 92,
   golem: 136,
 };
+
+/* ---- The golden aura of heroes at Base Lv 99 and 100: a turning ring on the ground, and light rising off it ---- */
+const AURA_LV = 99,
+  auraRing = () =>
+    Art.get("auraRing", () => {
+      const c = mkCanvas(256, 256),
+        g = c.getContext("2d");
+      g.translate(128, 128);
+      const l = g.createRadialGradient(0, 0, 40, 0, 0, 126);
+      l.addColorStop(0, "rgba(255,214,92,0)");
+      l.addColorStop(0.62, "rgba(255,206,74,.5)");
+      l.addColorStop(0.8, "rgba(255,238,166,.75)");
+      l.addColorStop(1, "rgba(255,190,50,0)");
+      g.fillStyle = l;
+      g.fillRect(-128, -128, 256, 256);
+      g.strokeStyle = "#fff6cc";
+      g.lineWidth = 4;
+      g.beginPath();
+      g.arc(0, 0, 98, 0, TAU);
+      g.stroke();
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(0, 0, 76, 0, TAU);
+      g.stroke();
+      g.fillStyle = "#fffbe4";
+      for (let i = 0; i < 12; i++) {
+        g.save();
+        g.rotate((i / 12) * TAU);
+        g.beginPath();
+        g.moveTo(98, -5);
+        g.lineTo(i % 3 ? 112 : 124, 0);
+        g.lineTo(98, 5);
+        g.lineTo(88, 0);
+        g.closePath();
+        g.fill();
+        g.restore();
+      }
+      return c;
+    });
+Object.assign(View.prototype, {
+  /* Whoever is on screen and high enough. Nothing is drawn, or worked out, for anyone else. */
+  auraWho(px, py) {
+    const g = this.g,
+      L = [];
+    if (g.set.aura === false || !g.p) return L;
+    const p = g.p;
+    if (g.c.level >= AURA_LV && p.state !== "dead" && !g.buffs.vanish) L.push([px, py, g.c.level]);
+    for (const m of g.net.mates)
+      if (m.level >= AURA_LV && m.state !== "dead" && !(m.fl & PF.vanish) && m.rx !== undefined && this.vis(m.rx, m.ry, 80, 120))
+        L.push([m.rx, m.ry, m.level]);
+    return L;
+  },
+  auraFloor(c, px, py) {
+    const L = (this.auras = this.auraWho(px, py)),
+      t = this.time;
+    for (const [x, y, lv] of L) {
+      const top = lv >= MAX_LEVEL,
+        r = (top ? 58 : 46) * (1 + Math.sin(t * 2.6) * 0.04),
+        a = top ? 1 : 0.8;
+      this.flat(c, auraRing(), x, y, r, t * 0.55, a);
+      if (top) this.flat(c, auraRing(), x, y, r * 0.66, -t * 0.9, 0.75);
+    }
+  },
+  /* Motes are placed by the clock, not kept as particles, so twenty of them cost twenty small pictures. */
+  auraGlow(c, G) {
+    const t = this.time,
+      low = this.g.set.quality === "low";
+    for (const [x, y, lv] of this.auras || []) {
+      const top = lv >= MAX_LEVEL,
+        n = (top ? 16 : 10) >> (low ? 1 : 0),
+        Y = y * TILT,
+        im = Art.glow("#ffe08a");
+      G(x, Y - 6, top ? 78 : 56, "#ffc93c", top ? 0.55 + Math.sin(t * 3) * 0.1 : 0.4);
+      if (top) {
+        c.globalAlpha = 0.34 + Math.sin(t * 2.2) * 0.08;
+        c.drawImage(beamSpr("#ffe08a"), x - 34, Y - 128, 68, 136);
+      }
+      c.globalCompositeOperation = "lighter";
+      for (let i = 0; i < n; i++) {
+        const u = (t * (0.42 + (i % 3) * 0.09) + i * 0.618) % 1,
+          a = i * 2.4 + t * 0.5,
+          r = (top ? 40 : 32) * (1 - u * 0.35),
+          s = (top ? 6.5 : 5) * (1 - u * 0.55);
+        c.globalAlpha = Math.sin(u * Math.PI) * 0.95;
+        c.drawImage(im, x + Math.cos(a) * r - s, Y + Math.sin(a) * r * TILT - u * (top ? 112 : 84) - s, s * 2, s * 2);
+      }
+      c.globalCompositeOperation = "source-over";
+      c.globalAlpha = 1;
+    }
+  },
+});
 
 /* ---- the trail to a quest ---- */
 Object.assign(View.prototype, {
@@ -25875,6 +28527,18 @@ const SKILL_ART = {
   trapper: ["#4a4a3a", "#f0ecc8", "M10 44c4-26 40-26 44 0zM16 44l4-8 4 8 4-8 4 8 4-8 4 8 4-8 4 8M10 50h44"],
   hawk: ["#6a5a3a", "#fff0cc", "M6 18c12 0 18 6 26 16C40 24 46 18 58 18c-4 12-12 18-20 20l4 12-10-6-10 6 4-12C18 36 10 30 6 18z"],
   wilds: ["#2f5a3a", "#d8ffcc", "M32 56V34M32 40c-14 0-20-8-20-20 14 0 20 8 20 20zM32 34c0-14 6-22 20-22 0 14-8 22-20 22z"],
+  drive: ["#7a4a24", "#ffe0a0", "M8 54L52 10M52 10l-14 2M52 10l-2 14M16 34c-6-10 4-16 8-8M30 48c10 6 16-4 8-8"],
+  valor: ["#8a5a24", "#fff0c4", "M32 6l7 16 17 2-13 11 4 18-15-9-15 9 4-18L8 24l17-2z"],
+  overcharge: ["#8a4a14", "#ffe08a", "M36 6L16 36h14l-4 22 22-32H34zM8 14l6 4M8 30h5M56 14l-6 4"],
+  temper: ["#5a4a3a", "#ffd9a8", "M10 24h34l10 6-10 6H36v8h8v8H18v-8h8v-8H10z"],
+  icestorm: ["#2a5a8a", "#e4f8ff", "M14 8l5 18 5-18zM36 8l6 24 6-24zM24 32l5 18 5-18zM46 38l4 14 4-14zM10 36l4 14 4-14z"],
+  amplify: ["#4a3a8a", "#e4dcff", "M32 26a6 6 0 1 0 .1 0M32 16a16 16 0 1 0 .1 0M32 6a26 26 0 1 0 .1 0"],
+  aegis: ["#8a7424", "#fff8d8", "M32 6l22 8c0 24-6 34-22 44C16 48 10 38 10 14zM32 16v30M20 28h24"],
+  meditate: ["#6a5a7a", "#fff0e0", "M32 8a7 7 0 1 0 .1 0M22 28h20l4 14H18zM8 52c8-10 40-10 48 0z"],
+  reaper: ["#4a1c4a", "#ffd0ec", "M16 56L42 10M42 10C24 6 10 14 8 28c10-8 20-10 30-8"],
+  edge: ["#5a2a3a", "#ffe0e4", "M10 54L46 18l8-8-4 14-32 32zM12 14l12 12M8 26l8 6M26 8l6 8"],
+  snipe: ["#4a5a24", "#f4ffc8", "M32 12a20 20 0 1 0 .1 0M32 4v16M32 44v16M4 32h16M44 32h16M32 30v.1"],
+  windwalk: ["#2a6a5a", "#d4fff0", "M6 22h32a8 8 0 1 0-8-8M6 34h44a8 8 0 1 1-8 8M6 46h20a6 6 0 1 1-6 6"],
 };
 for (const id in SKILL_ART) {
   const [bg, fg, d] = SKILL_ART[id],
@@ -26673,7 +29337,7 @@ const CSS = `
 /* jobs */
 .g-job{display:block!important;max-width:100%;margin:0 0 4px!important;padding:1px 9px 2px!important;border-radius:9px;border:1px solid #c8994e!important;background:#f8edd0!important;color:#5a3420!important;font:700 12.5px/1.25 "Alegreya Sans",sans-serif!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
 .g-job.on{background:linear-gradient(#ffe39a,#e8b04e)!important;color:#40260f!important;box-shadow:0 0 9px rgba(255,214,120,.9)}.g-job.gm{background:#8f3b34!important;border-color:#f0b0a0!important;color:#fff0e6!important}
-.g-jobs{margin-top:16px;display:grid;gap:7px}.g-jobs .g-h{margin-bottom:0!important}.g-jobs ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.g-jobs li{display:grid;align-content:center;justify-items:center;gap:1px;min-height:62px;padding:5px 3px;border-radius:6px;border:1px solid rgba(150,104,50,.4);background:rgba(255,250,234,.7);text-align:center;line-height:1.1}.g-jobs li b{font-size:14px}.g-jobs li small{font-size:12px;color:var(--mut)}.g-jobs li.done{background:#e6edc4}.g-jobs li.on{background:#fbe0a2;border-color:#b98334;box-shadow:0 0 0 1px #b98334}.g-jobs p{font-size:14.5px;line-height:1.3}
+.g-jobs{margin-top:16px;display:grid;gap:7px}.g-jobs .g-h{margin-bottom:0!important}.g-jobs ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.g-jobs li{display:grid;align-content:center;justify-items:center;gap:1px;min-height:62px;padding:5px 3px;border-radius:6px;border:1px solid rgba(150,104,50,.4);background:rgba(255,250,234,.7);text-align:center;line-height:1.1}.g-jobs li b{font-size:14px}.g-jobs li small{font-size:12px;color:var(--mut)}.g-jobs li.done{background:#e6edc4}.g-jobs li.on{background:#fbe0a2;border-color:#b98334;box-shadow:0 0 0 1px #b98334}.g-jobs p{font-size:14.5px;line-height:1.3}
 @media(max-width:760px){.g-top{top:calc(131px + var(--st))}.touch .g-chat{top:calc(194px + var(--st))}}
 @media(max-height:520px){.g-top{top:calc(8px + var(--st))}.touch .g-chat{top:auto}.touch .g-track,.touch .g-rift{top:calc(124px + var(--st))}}
 .g-ji{width:15px;height:15px;flex:none;vertical-align:-3px;margin-right:4px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}.g-jobs li .g-ji{width:20px;height:20px;margin:0}.g-jobs li b{overflow-wrap:anywhere}
@@ -26725,17 +29389,22 @@ const CSS = `
 .g-hud .g-party{position:fixed;left:calc(12px + var(--sl));top:calc(126px + var(--st));width:176px;display:grid;gap:3px;padding:5px 7px!important;border-radius:7px;background:rgba(66,45,32,.62)!important;border:1px solid rgba(214,168,92,.35)!important;pointer-events:auto;text-align:left}.g-party>span{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:0 4px;align-items:center;font-size:13px;line-height:1.15;color:#fff3d8;text-shadow:0 1px 2px #3a2417}.g-party em{font-style:normal;font-weight:800;color:#ffdf9a;min-width:16px}.g-party .g-ji{margin:0;width:13px;height:13px}.g-party b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}.g-party u{text-decoration:none;color:#ffd24a}.g-party i{grid-column:1/5;height:6px;border-radius:3px;background:rgba(30,16,12,.7);overflow:hidden}.g-party i s{display:block;height:100%;background:linear-gradient(#f0705a,#b8382c);transform-origin:left}.g-party small{grid-column:1/5;font-size:12px;color:#e3d1ae}.g-party .away{opacity:.6}.g-party .dead b{color:#ff9a8a}
 .g-pask{position:fixed;z-index:58;left:50%;top:calc(104px + var(--st));transform:translateX(-50%);width:min(380px,calc(100vw - 28px - var(--sl) - var(--sr)));padding:12px 16px;text-align:center;background:linear-gradient(#fffaea,#f3e0b4)!important;color:#3f2a1c;border:2px solid #d9a047!important}.g-pask p{margin:0 0 9px;font-size:16px;color:#3f2a1c}.g-pask .g-btns{justify-content:center}
 .g-news.job{border-color:#c98a1e;background:linear-gradient(90deg,#ffe08a,#fffbe6,#ffe08a);font-size:18px}.g-ban.promo h2{color:#fff0b0;text-shadow:0 2px 0 #7a4a14,0 0 26px #ffb52e,0 0 60px #ff9a1e;font-size:62px}.g-ban.promo p{font-size:20px;color:#fff6dc}
-.g-tb.g-jb{width:48px;height:48px;border-color:rgba(255,214,120,.9)!important}.g-jb.j0{left:-185px;top:-107px}.g-jb.j1{left:-157px;top:-160px}.g-jb.j2{left:-108px;top:-190px}.g-jb.j3{left:-52px;top:-212px}
+.g-tb.g-jb{width:48px;height:48px;border-color:rgba(255,214,120,.9)!important}.g-jb.j0{left:-185px;top:-107px}.g-jb.j1{left:-157px;top:-160px}.g-jb.j2{left:-108px;top:-190px}.g-jb.j3{left:-52px;top:-212px}.g-jb.j4{left:-4px;top:-214px}
 .gl:not(.touch) .g-actions{max-width:calc(100vw - 20px)}
 @media(max-width:1180px){.gl:not(.touch) .g-slot{width:44px;height:44px}.gl:not(.touch) .g-slot.sm{width:40px;height:40px}.gl:not(.touch) .g-actions{gap:8px;padding:8px 9px}.gl:not(.touch) .g-slots{gap:4px}}
 @media(max-width:760px){.g-hud .g-party{top:calc(326px + var(--st));width:128px}.g-ban.promo h2{font-size:42px}.g-ban.promo p{font-size:17px}.g-pask{top:calc(150px + var(--st))}}
-@media(max-height:520px){.touch .g-track h3{font-size:15px;line-height:1.1}.touch .g-track p{font-size:13px}.touch .g-track .g-q{padding:2px 6px 3px;margin-top:1px}.touch .g-hud .g-party{left:calc(222px + var(--sl));top:calc(133px + var(--st));width:128px}.g-jb.j0{left:-213px;top:-15px}.g-jb.j1{left:-205px;top:-66px}.g-jb.j2{left:-185px;top:-114px}.g-jb.j3{left:-150px;top:-156px}.g-pask{top:calc(10px + var(--st));padding:9px 14px}.g-ban.promo h2{font-size:38px}}
+@media(max-height:520px){.touch .g-track h3{font-size:15px;line-height:1.1}.touch .g-track p{font-size:13px}.touch .g-track .g-q{padding:2px 6px 3px;margin-top:1px}.touch .g-hud .g-party{left:calc(222px + var(--sl));top:calc(133px + var(--st));width:128px}.g-jb.j0{left:-213px;top:-15px}.g-jb.j1{left:-205px;top:-66px}.g-jb.j2{left:-185px;top:-114px}.g-jb.j3{left:-150px;top:-156px}.g-jb.j4{left:-255px;top:-98px}.g-pask{top:calc(10px + var(--st));padding:9px 14px}.g-ban.promo h2{font-size:38px}}
 /* party chat */
 .g-chat .hd button.on{background:rgba(214,168,92,.85);color:#3f2a1c;font-weight:700}.g-chat .log .me b{color:#ffe08a}.g-chat .log b{color:#a8f0b8}.g-chat .log .sys{color:#ffe27a}
 .touch .g-chat .hd{gap:4px}.touch .g-chat .hd button{padding:5px 8px;white-space:nowrap}
 .g-plog{display:grid;gap:5px;padding:9px 11px;border-radius:8px;background:rgba(66,45,32,.86);color:#f4e8cf;font-size:15px;line-height:1.35}.g-plog>div{overflow-wrap:anywhere}.g-plog b{color:#a8f0b8}.g-plog .me b{color:#ffe08a}.g-plog .sys{color:#ffe27a}.g-plog .g-mut{color:#dccfb8}
 @media(max-width:410px){.touch .g-chat .hd{flex-wrap:wrap}.touch .g-chat .hd button{padding:4px 7px}.touch .g-chat .log{height:62px}}
 @media(max-height:520px){.touch .g-track{max-height:calc(100vh - 246px - var(--st) - var(--sb));overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}}
+.g-wm{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px}.g-wm .g-map{max-height:calc(100vh - 190px);max-width:calc(100vh - 190px)}.g-map button.pin{display:grid;justify-items:center;line-height:1.05;padding:4px 8px;font-size:13px;max-width:31%;white-space:normal;text-align:center}.g-map button.pin small{font-size:11.5px;font-weight:600;opacity:.9}.g-map button.pin i{color:#ffd84a;font-style:normal;line-height:.9}.g-map button.pin.on{background:#a8622a;border-color:#fff0c0}.g-map button.pin.shut{opacity:.72}.g-map button.dgp{width:26px;height:26px;padding:0;border-radius:50%;background:#5a3a80;border:2px solid #d9b8ff;font-size:12px;display:grid;place-items:center}.g-map button.dgp:after{content:"";position:absolute;inset:-9px}
+.g-key8{margin-top:6px;font-size:13.5px}.g-key8 b{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;font-size:9px;vertical-align:-2px;margin-left:7px;color:#fff}.g-key8 .a{background:#7fd8ff;border:1px solid #2a1605}.g-key8 .b{background:#5a3a80}.g-key8 .c{background:#7a283a}.g-key8 .d{color:#b8860b;font-size:15px}
+.g-dg{width:100%;text-align:left;cursor:pointer;color:inherit;font:inherit}.g-dg.on{outline:2px solid #b98334;background:#fbe0a2!important}.g-dg small{color:#3f7a28;font-weight:700;text-align:right}#wm-zone .g-li{flex-wrap:wrap}.g-jobc .g-btn small{display:block;font-size:12px;font-weight:600}
+@media(max-width:760px){.g-wm{grid-template-columns:minmax(0,1fr);gap:9px}.g-wm .g-map{max-width:100%;max-height:none;width:min(100%,calc(100vh - 330px))}.g-map button.pin{font-size:11.5px;padding:3px 6px}.g-map button.pin small{font-size:10.5px}.g-map button.dgp{width:22px;height:22px;font-size:11px}.g-jobs li b{font-size:12px}}
+@media(max-height:520px){.g-wm .g-map{max-height:calc(100vh - 92px);max-width:calc(100vh - 92px)}.g-map button.pin{font-size:11px;padding:2px 5px}.g-map button.pin small{font-size:10px}.g-map button.dgp{width:20px;height:20px;font-size:10px}}
 .g-co{justify-content:space-between;gap:8px;margin-top:5px;flex-wrap:wrap}.g-co span{font-size:15px;min-width:0;overflow-wrap:anywhere}
 `;
 
@@ -27094,7 +29763,7 @@ function Face({ cls }) {
   }, [cls]);
   return <canvas ref={ref} aria-hidden="true" />;
 }
-const BUFF_ICON = { oath: "oath", vanish: "vanish", elixir: "en" };
+const BUFF_ICON = { oath: "oath", vanish: "vanish", elixir: "en", charge: "overcharge", aegis: "aegis" };
 function UnitFrame({ g }) {
   useSignal(g.sig.ver);
   const c = g.c,
@@ -27298,8 +29967,8 @@ function Tracker({ g }) {
   useHud(g, () => {
     if (t.current && g.rift) {
       const r = g.rift;
-      t.current.textContent = mmss(r.done || r.mvp ? r.time : Math.max(0, r.limit - r.time));
-      t.current.style.color = !r.done && r.time > r.limit ? "#ff8a7a" : "#fff";
+      t.current.textContent = mmss(r.done || r.mvp || r.dg ? r.time : Math.max(0, r.limit - r.time));
+      t.current.style.color = !r.done && !r.mvp && !r.dg && r.time > r.limit ? "#ff8a7a" : "#fff";
     }
   });
   const c = g.c;
@@ -27311,18 +29980,28 @@ function Tracker({ g }) {
           {rift.name}
           {rift.mvp ? "" : ` +${rift.tier}`}
         </h3>
+        {rift.dg && (
+          <p className="g-mut">
+            {rift.dg.hard ? "Hard" : "Normal"}
+            {rift.dg.n > 1 ? `, ${rift.dg.n} heroes` : ""}
+          </p>
+        )}
         <div className="t" ref={t} />
         <p className="g-mut">
           {rift.done
-            ? rift.mvp
-              ? "MVP defeated"
-              : rift.timed
-                ? "Cleared in time"
-                : "Cleared"
+            ? rift.dg
+              ? "Dungeon cleared"
+              : rift.mvp
+                ? "MVP defeated"
+                : rift.timed
+                  ? "Cleared in time"
+                  : "Cleared"
             : rift.open
-              ? rift.mvp
-                ? "Defeat the MVP"
-                : "Defeat the Tyrant"
+              ? rift.dg
+                ? "Defeat the boss"
+                : rift.mvp
+                  ? "Defeat the MVP"
+                  : "Defeat the Tyrant"
               : `Enemy forces ${rift.pct}%`}
         </p>
         {!rift.done && (
@@ -27357,7 +30036,7 @@ function Tracker({ g }) {
       </button>
     ),
     trials =
-      (c.job || 0) < 3
+      (c.job || 0) < 4
         ? openLines(c)
             .map((l) => ({ l, k: jobCheck(c, l) }))
             .filter((x) => !x.k.trial.ok && (x.k.trial.have > 0 || x.k.base.ok || c.level >= x.k.base.need - 3))
@@ -27376,15 +30055,17 @@ function Tracker({ g }) {
               s.title,
               s.kind === "craft"
                 ? "Refine gear at the forge"
-                : s.kind === "dungeon"
-                  ? "Clear a Mythic Rift"
-                  : s.kind === "boss"
-                    ? BOSSES[s.target].name.split(",")[0]
-                    : s.kind === "bounty"
-                      ? "Elites, " + ZONES[s.zone].name
-                      : s.kind === "collect"
-                        ? MAT_NAME[s.target]
-                        : ENEMIES[s.target].plural,
+                : s.kind === "dgn"
+                  ? dungeonBy(s.target).name
+                  : s.kind === "dungeon"
+                    ? "Clear a Mythic Rift"
+                    : s.kind === "boss"
+                      ? BOSSES[s.target].name.split(",")[0]
+                      : s.kind === "bounty"
+                        ? "Elites, " + ZONES[s.zone].name
+                        : s.kind === "collect"
+                          ? MAT_NAME[s.target]
+                          : ENEMIES[s.target].plural,
               c.storyHave,
               s.need
             )
@@ -27395,7 +30076,7 @@ function Tracker({ g }) {
             </div>
           )}
           {c.bounties.map((b) => row(b.id, b.title, ZONES[b.zone] ? ZONES[b.zone].name : "Lanternrest", b.have, b.need))}
-          {trials.map(({ l, k }) => row("job" + l, `Trial: ${JOB_LINES[c.cls][l].names[k.tier]}`, k.q.title, k.trial.have, k.trial.need))}
+          {trials.map(({ l, k }) => row("job" + l, `Trial: ${lineName(c.cls, l, k.tier, c.br)}`, k.q.title, k.trial.have, k.trial.need))}
         </>
       )}
     </div>
@@ -27575,7 +30256,7 @@ function ActionBar({ g, setTip }) {
     st = useRef(null);
   useHud(g, () => {
     if (!g.c || !g.p) return;
-    for (let i = 0; i < 10; i++) if (r.current[i]) paintSlot(r.current[i], slotState(g, i));
+    for (let i = 0; i < 11; i++) if (r.current[i]) paintSlot(r.current[i], slotState(g, i));
     const p = g.p;
     paintSlot(r.current.q, { frac: clamp(p.potQ / 10, 0, 1), n: p.potQ > 0.9 ? Math.ceil(p.potQ) : "", oom: false, ch: g.c.pots.hp });
     paintSlot(r.current.e, { frac: clamp(p.potE / 18, 0, 1), n: p.potE > 0.9 ? Math.ceil(p.potE) : "", oom: false, ch: g.c.pots.en });
@@ -27631,7 +30312,7 @@ function ActionBar({ g, setTip }) {
           {barOf(c).map((a, i) => {
             if (!a) return null;
             const b = ABILITIES[a];
-            return slot(i + 6, a, (i + 7) % 10, {
+            return slot(i + 6, a, ["7", "8", "9", "0", "-"][i], {
               name: b.name,
               text: skillText(SKILLS[a], skillRank(c, a)),
               sub: `${b.cost ? `${b.cost} ${CLASSES[c.cls].res}, ` : ""}${b.cd} sec cooldown`,
@@ -27684,7 +30365,7 @@ function ActionBar({ g, setTip }) {
         />
         <IconBtn n="party" k="P" label="Party" onClick={() => g.modal("party")} />
         <IconBtn n="bag" k="I" label="Bag" onClick={() => g.modal("bag")} />
-        <IconBtn n="map" k="M" label="Map" onClick={() => g.modal("map")} />
+        <IconBtn n="map" k="M" label="World Map" onClick={() => g.modal("map")} />
       </div>
     </div>
   );
@@ -27697,7 +30378,7 @@ function TouchPad({ g }) {
     I = g.input;
   useHud(g, () => {
     if (!g.c || !g.p) return;
-    for (let i = 0; i < 10; i++) if (r.current[i]) paintSlot(r.current[i], slotState(g, i));
+    for (let i = 0; i < 11; i++) if (r.current[i]) paintSlot(r.current[i], slotState(g, i));
     const p = g.p;
     paintSlot(r.current.q, { frac: clamp(p.potQ / 10, 0, 1), n: p.potQ > 0.9 ? Math.ceil(p.potQ) : "", oom: false, ch: g.c.pots.hp });
     paintSlot(r.current.e, { frac: clamp(p.potE / 18, 0, 1), n: p.potE > 0.9 ? Math.ceil(p.potE) : "", oom: false, ch: g.c.pots.en });
@@ -27994,7 +30675,7 @@ function Hud({ g, setTip }) {
   if (load !== null)
     return (
       <div className="g-load">
-        <h2>{g.rift ? "Entering the rift" : "Lighting the lanterns"}</h2>
+        <h2>{g.rift ? (g.rift.dg ? "Entering the dungeon" : "Entering the rift") : "Lighting the lanterns"}</h2>
         <div>
           <i style={{ width: Math.round(load * 100) + "%" }} />
         </div>
@@ -28035,7 +30716,7 @@ function Hud({ g, setTip }) {
           <h2>You have fallen</h2>
           <p>
             Slain by {dead.by}
-            {dead.rift ? ". 5 seconds added to the clock." : "."}
+            {dead.rift && !(g.rift && (g.rift.dg || g.rift.mvp)) ? ". 5 seconds added to the clock." : "."}
           </p>
           <button className="g-btn pri" onClick={() => g.respawn()}>
             {dead.rift ? "Return to the last platform" : "Return to the lantern"}
@@ -28633,7 +31314,7 @@ function FarmModal({ g }) {
   const F = g.farm,
     [o, setO] = useState(() => ({
       ...FARM_DEFAULT,
-      zone: g.c.level >= ZONES.cavern.min ? "cavern" : g.c.level >= ZONES.ash.min + 2 ? "ash" : "woods",
+      zone: [...ZONE_KEYS].reverse().find((z) => g.c.level >= ZONES[z].min) || "fields",
       ...(F || g.farmOpt),
     })),
     set = (k) => (v) => {
@@ -28677,8 +31358,12 @@ function FarmModal({ g }) {
           sub="Common and uncommon gear that is no better than yours. Never refined, broken or carded gear"
         />
         <Toggle id="farm-boss" on={o.boss} set={set("boss")} label="Fight MVPs too" sub="Off: walks past them" />
-        {!F && !(g.c.way && g.c.way[o.zone]) && !g.gm.ok && (
-          <p className="g-mut">You haven't awakened the goddess statue in {ZONES[o.zone].name} yet, so your hero will walk there.</p>
+        {!F && !g.gm.ok && (
+          <p className="g-mut">
+            {zoneOpen(g.c, o.zone)
+              ? `If it is far away, Kafra Warp takes your hero there${warpFee(g.c, o.zone) ? ` for ${fmt(warpFee(g.c, o.zone))} Zeny` : " for free"}.`
+              : `You haven't been to ${ZONES[o.zone].name} yet, so your hero will walk there.`}
+          </p>
         )}
         {g.c.level < ZONES[o.zone].min && (
           <p className="g-dn">These monsters are above your level. Farming stops after five deaths in three minutes.</p>
@@ -29132,13 +31817,13 @@ function GmHero({ g }) {
           <Sure need={low} ask="Lower it?" on={() => g.gmDo("level", lv)}>
             Set
           </Sure>
-          <Num id="gm-jl" label="Job Lv" v={jl} set={setJl} min={1} max={JOB_CAP[c.job || 0]} />
+          <Num id="gm-jl" label="Job Lv" v={jl} set={setJl} min={1} max={JOB_MAX} />
           <Sure need={jlow} ask="Lower it?" on={() => g.gmDo("jobLv", jl)}>
             Set
           </Sure>
         </div>
         <p className="g-mut">
-          Base Lv goes up to {MAX_LEVEL}, Job Lv to {JOB_CAP[c.job || 0]} in this job. Lowering a level can reset talents and attributes.
+          Base Lv goes up to {MAX_LEVEL}, Job Lv to {JOB_MAX}. Lowering a level can reset talents and attributes.
         </p>
         <div>
           <div className="l">Job</div>
@@ -29155,7 +31840,16 @@ function GmHero({ g }) {
             label="Job line"
             v={c.line === 1 ? 1 : 0}
             set={(v) => g.gmDo("line", v)}
-            opts={JOB_LINES[c.cls].map((l, i) => [i, l.names.slice(1).join(", ")])}
+            opts={JOB_LINES[c.cls].map((l, i) => [i, l.first])}
+          />
+        </div>
+        <div>
+          <div className="l">Specialty</div>
+          <Seg
+            label="Specialty"
+            v={c.br || 0}
+            set={(v) => g.gmDo("br", v)}
+            opts={JOB_LINES[c.cls][c.line === 1 ? 1 : 0].br.map((b, i) => [i, b.slice(0, 3).join(", ")])}
           />
         </div>
         <div className="g-gmr">
@@ -29346,7 +32040,7 @@ function GmItems({ g }) {
             {gear && (
               <div className="g-gmr">
                 {!e.uniq && <Pick id="gm-rar" label="Rarity" v={o.rar} set={set("rar")} opts={RARITY.map((r, i) => [i, r.name])} />}
-                <Num id="gm-il" label="Item level" v={o.ilvl} set={set("ilvl")} min={1} max={60} />
+                <Num id="gm-il" label="Item level" v={o.ilvl} set={set("ilvl")} min={1} max={110} />
                 <Pick
                   id="gm-up"
                   label="Refine"
@@ -29394,9 +32088,16 @@ function GmWorld({ g }) {
     boss = !!BOSSES[type],
     places = [
       ["way:hub", ZONES.hub.name],
-      ...ZONE_KEYS.map((z) => ["way:" + z, ZONES[z].name]),
+      ...ZONE_KEYS.flatMap((z) => [
+        ["way:" + z, ZONES[z].name],
+        ["way:" + z + "2", placeName(z + "2")],
+      ]),
       ...ZONE_KEYS.map((z) => ["boss:" + z, `Lair of ${BOSSES[ZONE_BOSS[z]].name.split(",")[0]}`]),
       ...MVP_DUNGEONS.map((d) => ["mvp:" + d.id, `${d.name} (MVP dungeon)`]),
+      ...DUNGEONS.flatMap((d) => [
+        ["dg:" + d.id, `${d.name} (Normal)`],
+        ["dg:" + d.id + "!", `${d.name} (Hard)`],
+      ]),
       ...[1, 5, 10, 20].map((t) => ["rift:" + t, `Mythic Rift +${t}`]),
     ];
   return (
@@ -29461,7 +32162,7 @@ function GmWorld({ g }) {
             Go
           </Sure>
           <button className="g-btn sm" onClick={() => g.gmDo("ways")}>
-            Awaken all goddess statues
+            Unlock all waypoints
           </button>
         </div>
         {!g.net.on && (
@@ -29588,7 +32289,9 @@ function JobCard({ g, line }) {
     k = jobCheck(c, line);
   if (!k) return null;
   const L = JOB_LINES[c.cls][line],
-    name = L.names[k.tier],
+    fork = k.tier === 2 ? L.br : null,
+    name = lineName(c.cls, line, k.tier, c.br),
+    title = fork ? fork.map((b) => b[0]).join(" / ") : name,
     q = k.q,
     news = skillsAt(c.cls, line, k.tier),
     key = "job" + line;
@@ -29596,20 +32299,34 @@ function JobCard({ g, line }) {
     <div className="g-pan g-jobc" id={"job-" + line}>
       <h4>
         <JobIcon n={L.icon} />
-        {name}
+        {title}
       </h4>
       <p className="g-mut">
         {jobPerks(c.cls, k.tier).join(", ")}. New skills: {news.map((s) => s.name).join(" and ")}.
       </p>
-      <ul className="g-req" aria-label={`What ${name} needs`}>
+      <ul className="g-req" aria-label={`What ${title} needs`}>
         <Req ok={k.base.ok} t="Base Lv" have={k.base.have} need={k.base.need} />
         <Req ok={k.jl.ok} t="Job Lv" have={k.jl.have} need={k.jl.need} />
         <Req ok={k.trial.ok} t={`Trial: ${q.title}`} sub={q.text} have={k.trial.have} need={k.trial.need} />
       </ul>
       <div className="g-btns">
-        <button className={"g-btn" + (k.ok ? " pri" : "")} disabled={!k.ok} onClick={() => g.changeJob(line)}>
-          {k.ok ? `Become ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}` : "Not ready yet"}
-        </button>
+        {k.ok && fork ? (
+          fork.map((b, i) => (
+            <button key={i} className="g-btn pri" onClick={() => g.changeJob(line, i)}>
+              Become {/^[AEIOU]/.test(b[0]) ? "an" : "a"} {b[0]}
+              <small>
+                {Object.keys(b[3])
+                  .map((s) => `+${b[3][s]}% ${SKILL_STAT[s] || STAT_NAME[s] || s}`)
+                  .join(", ")}{" "}
+                per job
+              </small>
+            </button>
+          ))
+        ) : (
+          <button className={"g-btn" + (k.ok ? " pri" : "")} disabled={!k.ok} onClick={() => g.changeJob(line)}>
+            {k.ok ? `Become ${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}` : "Not ready yet"}
+          </button>
+        )}
         {!k.trial.ok && (
           <button
             className="g-btn sm"
@@ -29639,8 +32356,20 @@ function JobPanel({ g }) {
           <li key={i} className={i === j ? "on" : i < j ? "done" : ""} aria-current={i === j ? "step" : undefined}>
             <JobIcon n={i ? (fresh ? "novice" : jobLine(c).icon) : "novice"} />
             <small>{t}</small>
-            {i > 0 && <b>{fresh ? two.map((l) => l.names[i]).join(" / ") : jobName(c, i)}</b>}
-            <small>Base Lv {JOB_LEVEL[i]}</small>
+            {i > 0 && (
+              <b>
+                {fresh
+                  ? i === 1
+                    ? two.map((l) => l.first).join(" / ")
+                    : i === 2
+                      ? two.map((l) => l.br[0][0]).join(" / ")
+                      : ""
+                  : j < 2 && i > 1
+                    ? JOB_LINES[c.cls][c.line === 1 ? 1 : 0].br.map((b) => b[i - 2]).join(" / ")
+                    : jobName(c, i)}
+              </b>
+            )}
+            <small>{i ? `Lv ${JOB_LEVEL[i]} / ${JOB_REQ[i]}` : ""}</small>
           </li>
         ))}
       </ol>
@@ -29651,7 +32380,7 @@ function JobPanel({ g }) {
             {two.map((l, k) => (
               <button key={k} className="g-btn sm" onClick={() => g.pickLine(k)}>
                 <JobIcon n={l.icon} />
-                {l.names.slice(1).join(", ")}
+                {l.first}
               </button>
             ))}
           </div>
@@ -29663,7 +32392,7 @@ function JobPanel({ g }) {
           {[jobPerks(c.cls, j)[0], ...JOBS[c.cls].slice(1, j + 1).flatMap((t, i) => jobPerks(c.cls, i + 1).slice(1))].join(", ")}.
         </p>
       )}
-      {j < 3 ? (
+      {j < 4 ? (
         !open && (
           <>
             {fresh && <p className="g-mut">Two paths are open. Both trials count at the same time, so you can decide later.</p>}
@@ -29737,7 +32466,7 @@ function SkillRow({ g, s, own, need }) {
             </button>
             {!s.stat && (
               <span className="g-bar4" role="group" aria-label={`Hotbar place for ${s.name}`}>
-                {["7", "8", "9", "0"].map((t, i) => (
+                {["7", "8", "9", "0", "-"].map((t, i) => (
                   <button
                     key={t}
                     aria-pressed={at === i}
@@ -29760,7 +32489,7 @@ function SkillsModal({ g }) {
   const c = g.c,
     j = c.job || 0,
     lines = openLines(c),
-    tiers = [0, 1, 2, 3];
+    tiers = [0, 1, 2, 3, 4];
   return (
     <Win
       g={g}
@@ -29774,12 +32503,12 @@ function SkillsModal({ g }) {
       }
     >
       <p className="g-mut">
-        Every job adds skills. Each Job Lv gives one point to raise them. Active skills sit on the hotbar at 7, 8, 9 and 0
-        {g.touch ? ", the smaller outer buttons" : ""}.
+        Every job adds skills. Job Lv ups give points to raise them: all ten skills of your line can be mastered by Job Lv 70. Active skills
+        sit on the hotbar at 7, 8, 9, 0 and -{g.touch ? ", the smaller outer buttons" : ""}.
       </p>
       {tiers.map((t) =>
         (t ? (t <= j && c.line !== 1 ? [0] : t <= j ? [1] : lines) : [0]).map((l) => {
-          const name = t ? JOB_LINES[c.cls][l].names[t] : "Novice",
+          const name = t ? lineName(c.cls, l, t, c.br) : "Novice",
             own = t <= j;
           return (
             <section key={t + "." + l}>
@@ -29908,7 +32637,7 @@ function PartyModal({ g }) {
                       </h4>
                       <p className="g-mut">
                         <JobIcon n={x.job ? JOB_LINES[x.cls][x.line].icon : "novice"} />
-                        Lv {x.level} {JOB_LINES[x.cls][x.line].names[x.job]}
+                        Lv {x.level} {lineName(x.cls, x.line, x.job, x.br)}
                         {st.text ? `. ${st.text}` : ""}
                         {st.dead ? ". Fallen" : ""}
                       </p>
@@ -30173,6 +32902,594 @@ function PartyAsk({ g }) {
         </button>
         <button id="pask-no" className="g-btn" onClick={() => g.partyAnswer(false)}>
           Decline
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---- World Map and Kafra Warp, bounty boards, dungeons ---- */
+const lvWord = (c, a, b) =>
+  c.level < a
+    ? ["g-dn", `Recommended from Base Lv ${a}`]
+    : c.level > b + 3
+      ? ["g-mut", "Below your level"]
+      : ["g-up", "Right for your level"];
+const Fee = ({ g, k }) => {
+  const f = warpFee(g.c, k);
+  return <>{f ? `${fmt(f)}z` : "free"}</>;
+};
+const WarpBtn = ({ g, k, children, pri }) => {
+  const open = placeOpen(g.c, k);
+  return (
+    <button className={"g-btn sm" + (pri ? " pri" : "")} data-warp={k} disabled={!open || !!g.rift} onClick={() => g.warp(k)}>
+      {children}
+      {open ? (
+        <>
+          , <Fee g={g} k={k} />
+        </>
+      ) : (
+        ", locked"
+      )}
+    </button>
+  );
+};
+function WorldMap({ g }) {
+  const cv = useRef(null),
+    c = g.c,
+    w = g.reach,
+    here = g.rift ? "hub" : w.zoneAt(g.p.x, g.p.y),
+    [sel, setSel] = useState(here === "hub" ? [...ZONE_KEYS].reverse().find((z) => c.level >= ZONES[z].min) || "fields" : here),
+    [who, setWho] = useState(null),
+    [, tick] = useState(0),
+    near = g.rift ? [] : g.net.mates,
+    mate = near.find((m) => m.id === who) || near[0];
+  useSignal(g.net.sig);
+  useSignal(g.sig.ver);
+  useEffect(() => {
+    const i = setInterval(() => tick((n) => n + 1), 500);
+    return () => clearInterval(i);
+  }, []);
+  useEffect(() => {
+    let raf = 0,
+      n = 0;
+    const f = () => {
+      raf = requestAnimationFrame(f);
+      if (n++ % 4) return;
+      const el = cv.current;
+      if (!el || !w) return;
+      const s = el.clientWidth,
+        d = Math.min(2, window.devicePixelRatio || 1);
+      if (el.width !== Math.round(s * d)) el.width = el.height = Math.round(s * d);
+      while (!w.map || w.mapY < 300) {
+        if (w.mapStep(24)) break;
+        if (w.mapY % 96 === 0) break;
+      }
+      const q = el.getContext("2d"),
+        at = (x, y) => [(x / w.mapSpan + 0.5) * s, (y / w.mapSpan + 0.5) * s];
+      q.setTransform(d, 0, 0, d, 0, 0);
+      q.fillStyle = "#d9c79c";
+      q.fillRect(0, 0, s, s);
+      q.imageSmoothingEnabled = true;
+      if (w.map) q.drawImage(w.map, 0, 0, s, s);
+      q.textAlign = "center";
+      q.textBaseline = "middle";
+      for (const z of ZONE_KEYS) {
+        const [a, b] = at(w.boss[z].x, w.boss[z].y);
+        q.fillStyle = "rgba(122,40,58,.92)";
+        q.strokeStyle = "#ffe2a0";
+        q.lineWidth = 2;
+        q.beginPath();
+        q.arc(a, b, 7, 0, TAU);
+        q.fill();
+        q.stroke();
+        q.fillStyle = "#fff4dc";
+        q.font = `700 10px ${FONT_UI}`;
+        q.fillText("W", a, b + 0.5);
+        for (const k of [z, z + "2"]) {
+          const [x, y] = at(w.way[k].x, w.way[k].y);
+          q.fillStyle = c.wp[k] ? "#7fd8ff" : "#8a7a60";
+          q.strokeStyle = "#2a1605";
+          q.lineWidth = 1.5;
+          q.beginPath();
+          q.arc(x, y, 4, 0, TAU);
+          q.fill();
+          q.stroke();
+        }
+      }
+      for (const o of w.mapChests)
+        if (c.mc[o.map]) {
+          const [x, y] = at(o.x, o.y);
+          q.fillStyle = "#e6b040";
+          q.strokeStyle = "#5a3416";
+          q.lineWidth = 1;
+          q.fillRect(x - 3, y - 2.5, 6, 5);
+          q.strokeRect(x - 3, y - 2.5, 6, 5);
+        }
+      if (g.rift || !g.p) return;
+      for (const b of g.bots) {
+        const [x, y] = at(b.x, b.y);
+        q.fillStyle = "#8accff";
+        q.beginPath();
+        q.arc(x, y, 2, 0, TAU);
+        q.fill();
+      }
+      const Q = g.questSpot();
+      if (Q) {
+        const [x, y] = at(Q.x, Q.y);
+        q.fillStyle = "#ffd84a";
+        q.strokeStyle = "#2a1605";
+        q.lineWidth = 2;
+        poly(q, [x, y - 9, x + 7, y, x, y + 9, x - 7, y]);
+        q.fill();
+        q.stroke();
+      }
+      const [x, y] = at(g.p.x, g.p.y);
+      q.save();
+      q.translate(x, y);
+      q.rotate(g.p.aim);
+      q.fillStyle = "#fff";
+      q.strokeStyle = "#000";
+      q.lineWidth = 2;
+      poly(q, [10, 0, -7, -6.5, -3, 0, -7, 6.5]);
+      q.fill();
+      q.stroke();
+      q.restore();
+    };
+    f();
+    return () => cancelAnimationFrame(raf);
+  }, [g, w, c]);
+  const put = (p) => ({ left: (p.x / w.mapSpan + 0.5) * 100 + "%", top: (p.y / w.mapSpan + 0.5) * 100 + "%" }),
+    Z = ZONES[sel],
+    F = zoneFound(c, sel),
+    done = zoneDone(c, sel),
+    [cls, word] = lvWord(c, Z.min, Z.max),
+    dg = DUNGEONS.filter((d) => d.at[0] === sel),
+    S = g.story(),
+    jobs = [S, ...c.bounties].filter((q) => q && q.zone === sel),
+    Q = !g.rift && g.questSpot(),
+    qz = Q && w.zoneAt(Q.x, Q.y);
+  return (
+    <Win g={g} title="World Map" w={960} extra={<Wallet c={c} mats={false} />}>
+      {g.rift && (
+        <p className="g-note" style={{ marginBottom: 10 }}>
+          Kafra Warp doesn't reach inside a dungeon. Leave it first.
+        </p>
+      )}
+      <div className="g-wm">
+        <div>
+          <div className="g-map">
+            <canvas ref={cv} />
+            {near.map((m) => (
+              <button
+                key={m.id}
+                className={"g-mm8" + (mate === m ? " on" : "")}
+                style={put(m)}
+                onClick={() => setWho(m.id)}
+                aria-label={`${m.name}, level ${m.level}`}
+              >
+                <i />
+                <span>{m.name}</span>
+              </button>
+            ))}
+            <button className="pin town" data-zone="hub" style={put({ x: 0, y: 0 })} disabled={!!g.rift} onClick={() => g.warp("hub")}>
+              Lanternrest
+            </button>
+            {ZONE_KEYS.map((z) => (
+              <button
+                key={z}
+                className={"pin" + (sel === z ? " on" : "") + (zoneOpen(c, z) ? "" : " shut")}
+                data-zone={z}
+                style={put(onRoad(z, 3950, { frost: -500, obsid: 700, cavern: -200, ash: 300 }[z] || 0))}
+                aria-pressed={sel === z}
+                onClick={() => setSel(z)}
+              >
+                {qz === z && <i aria-label="Your quest">◆</i>}
+                {ZONES[z].name}
+                <small>
+                  Lv {ZONES[z].min}-{ZONES[z].max}
+                </small>
+              </button>
+            ))}
+            {DUNGEONS.map((d) => {
+              const o = w.gates.find((x) => x.id === d.id);
+              return (
+                <button
+                  key={d.id}
+                  className="dgp"
+                  style={put(o)}
+                  onClick={() => {
+                    setSel(d.at[0]);
+                  }}
+                  aria-label={`${d.name}, dungeon, level ${d.lv}`}
+                >
+                  {d.lv}
+                </button>
+              );
+            })}
+          </div>
+          <p className="g-mut g-key8">
+            <b className="a" /> waypoint <b className="b" /> dungeon <b className="c">W</b> MVP lair <b className="d">◆</b> your quest
+          </p>
+        </div>
+        <div className="g-wmp" id="wm-zone">
+          <h3 className="g-h">{Z.name}</h3>
+          <p>
+            <b>
+              Base Lv {Z.min} to {Z.max}.
+            </b>{" "}
+            <span className={cls}>{word}</span>
+          </p>
+          {jobs.map((q) => (
+            <p key={q.id} className="g-mut">
+              ◆ {q.title}
+            </p>
+          ))}
+          <div className="g-stats" style={{ margin: "8px 0" }}>
+            <div>
+              <span>Waypoints</span>
+              <b>{F.way} / 2</b>
+            </div>
+            <div>
+              <span>Treasure chests</span>
+              <b>
+                {F.chest} / {CHESTS}
+              </b>
+            </div>
+          </div>
+          <p className={done ? "g-up" : "g-mut"}>
+            {done
+              ? `Complete: ${ZONE_BONUS[sel][1]}, and warps here are free.`
+              : `Find everything for ${ZONE_BONUS[sel][1]} and free warps here.`}
+          </p>
+          <div className="g-btns" style={{ marginTop: 9 }}>
+            <WarpBtn g={g} k={sel} pri>
+              Warp to the camp
+            </WarpBtn>
+            <WarpBtn g={g} k={sel + "2"}>
+              Far waypoint
+            </WarpBtn>
+          </div>
+          {!zoneOpen(c, sel) && <p className="g-dn">Walk there once, or reach Base Lv {Z.min}.</p>}
+          {dg.map((d) => (
+            <div className="g-li" key={d.id} style={{ marginTop: 9 }}>
+              <div>
+                <h4>{d.name}</h4>
+                <p className={c.level >= d.lv ? "g-mut" : "g-dn"}>Dungeon, Base Lv {d.lv}</p>
+              </div>
+              <div className="g-btns">
+                <WarpBtn g={g} k={"dg:" + d.id}>
+                  Entrance
+                </WarpBtn>
+                <button
+                  className="g-btn sm"
+                  onClick={() => {
+                    g.dgSel = d.id;
+                    g.modal("dungeons");
+                  }}
+                >
+                  Details
+                </button>
+              </div>
+            </div>
+          ))}
+          <div className="g-btns" style={{ marginTop: 11 }}>
+            <WarpBtn g={g} k="hub">
+              Lanternrest
+            </WarpBtn>
+            <button className="g-btn sm" onClick={() => g.modal("dungeons")}>
+              All dungeons
+            </button>
+          </div>
+          {g.leads() && (
+            <p className="g-mut" style={{ marginTop: 8 }}>
+              You lead the party: after a warp you can summon the others.
+            </p>
+          )}
+        </div>
+      </div>
+      {near.length > 1 && (
+        <div className="g-btns" style={{ marginTop: 9, justifyContent: "flex-start" }}>
+          {near.map((m) => (
+            <button key={m.id} className={"g-btn sm" + (mate === m ? " pri" : "")} onClick={() => setWho(m.id)}>
+              {m.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {mate && (
+        <div className="g-li" style={{ marginTop: 9 }}>
+          <span className="g-dotm" />
+          <div>
+            <h4>{mate.name}</h4>
+            <p className="g-mut">
+              Base Lv {mate.level} {CLASSES[mate.cls].name}
+            </p>
+          </div>
+          <button className="g-btn pri" onClick={() => g.joinMate(mate.id)}>
+            Teleport to Party Member
+          </button>
+        </div>
+      )}
+    </Win>
+  );
+}
+const MapModal = WorldMap;
+
+function EdenModal({ g }) {
+  const c = g.c,
+    z = g.boardZ || "fields",
+    Z = ZONES[z],
+    [cls, word] = lvWord(c, Z.min, Z.max),
+    xp = (q) => xpNeed(Math.min(c.level, MAX_LEVEL - 1)) * 0.2 * q.xp,
+    held = c.bounties.filter((b) => b.coins);
+  useSignal(g.sig.ver);
+  return (
+    <Win
+      g={g}
+      title="Bounty Board"
+      w={760}
+      extra={
+        <b id="eden-coins" className="g-up">
+          {fmt(c.coins)} Kafra Coins
+        </b>
+      }
+    >
+      <p>
+        <b>
+          {Z.name}, Base Lv {Z.min} to {Z.max}.
+        </b>{" "}
+        <span className={cls}>{word}</span>
+      </p>
+      <p className="g-mut" style={{ marginBottom: 9 }}>
+        Take up to 3 hunts. They pay out the moment you finish, and you can take them again.
+      </p>
+      <div className="g-list" id="eden-list">
+        {g.edenTasks(z).map((t) => {
+          const on = c.bounties.find((b) => b.id === t.id);
+          return (
+            <div className="g-li" key={t.id}>
+              <div>
+                <h4>{t.title}</h4>
+                <p className="g-mut">
+                  {t.text} {fmt(xp(t))} EXP with Job EXP, {fmt(t.gold)} Zeny, {t.coins} coin{t.coins > 1 ? "s" : ""}.
+                </p>
+                {on && (
+                  <div className="g-prog">
+                    <i style={{ width: (on.have / on.need) * 100 + "%" }} />
+                  </div>
+                )}
+              </div>
+              {on && (
+                <b>
+                  {on.have}/{on.need}
+                </b>
+              )}
+              <button className={"g-btn sm" + (on ? " bad" : " pri")} onClick={() => (on ? g.abandon(t.id) : g.takeEden(z, t.id))}>
+                {on ? "Drop" : "Accept"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {held.some((b) => b.zone !== z) && (
+        <p className="g-mut" style={{ marginTop: 8 }}>
+          Also carrying:{" "}
+          {held
+            .filter((b) => b.zone !== z)
+            .map((b) => `${b.title} (${ZONES[b.zone].name}, ${b.have}/${b.need})`)
+            .join(", ")}
+        </p>
+      )}
+      <h3 className="g-h" style={{ marginTop: 15 }}>
+        Trade Kafra Coins
+      </h3>
+      <div className="g-list" id="eden-shop">
+        {COIN_SHOP.map((o) => (
+          <div className="g-li" key={o.id}>
+            <div>
+              <h4>{o.name}</h4>
+              {(o.id === "gear" || o.id === "suit") && (
+                <p className="g-mut">
+                  For a {CLASSES[c.cls].name}, item level {c.level + 2}
+                </p>
+              )}
+            </div>
+            <button className="g-btn sm" disabled={c.coins < o.cost} onClick={() => g.buyCoins(o.id)}>
+              {o.cost} coins
+            </button>
+          </div>
+        ))}
+      </div>
+    </Win>
+  );
+}
+
+function DungeonModal({ g }) {
+  const c = g.c,
+    best = [...DUNGEONS].reverse().find((d) => c.level >= d.lv) || DUNGEONS[0],
+    [id, setId] = useState(g.dgSel || best.id),
+    [hard, setHard] = useState(false),
+    [solo, setSolo] = useState(false);
+  useSignal(g.sig.ver);
+  useSignal(g.net.sig);
+  useEffect(() => {
+    g.dgSel = null;
+  }, [g]);
+  const d = dungeonBy(id),
+    D = c.dgn[id] || {},
+    lead = g.leads(),
+    mates = lead ? g.partyNear() : [],
+    low = mates.filter((m) => m.level < d.lv),
+    gear = SLOTS.map((s) => (c.gear[s] ? c.gear[s].ilvl : 0)).reduce((a, v) => a + v, 0) / SLOTS.length,
+    rl = d.lv + (hard ? 6 : 0),
+    ri = d.lv + (hard ? 4 : -4),
+    lv = g.dgLevel(d, hard),
+    block =
+      c.level < d.lv
+        ? `Opens at Base Lv ${d.lv}`
+        : g.rift
+          ? "Leave this dungeon first"
+          : !solo && low.length
+            ? `${low.map((m) => m.name).join(", ")} need${low.length > 1 ? "" : "s"} Base Lv ${d.lv}`
+            : "";
+  return (
+    <Win g={g} title="Dungeons" w={860}>
+      <div className="g-cols g-dgc">
+        <div className="g-list" id="dg-list">
+          {DUNGEONS.map((x) => {
+            const q = c.dgn[x.id] || {};
+            return (
+              <button
+                key={x.id}
+                className={"g-li g-dg" + (x.id === id ? " on" : "")}
+                aria-pressed={x.id === id}
+                onClick={() => setId(x.id)}
+              >
+                <div>
+                  <h4>{x.name}</h4>
+                  <p className={c.level >= x.lv ? "g-mut" : "g-dn"}>
+                    Base Lv {x.lv}, {ZONES[x.at[0]].name}
+                  </p>
+                </div>
+                <small>
+                  {q.a ? "Normal ✓" : ""}
+                  {q.a && q.b ? " " : ""}
+                  {q.b ? "Hard ✓" : ""}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+        <div id="dg-info">
+          <h3 className="g-h">{d.name}</h3>
+          <Seg
+            label="Difficulty"
+            v={hard ? 1 : 0}
+            set={(v) => setHard(v === 1)}
+            opts={[
+              [0, "Normal"],
+              [1, "Hard"],
+            ]}
+          />
+          <p style={{ marginTop: 9 }}>
+            <b>Boss: {BOSSES[d.boss].name}.</b> {d.tip}
+          </p>
+          <p className="g-mut">
+            {hard
+              ? "Twice the health, stronger blows, a wave of helpers at half health, hazards underfoot and a rage at the end. More Zeny, ore, cards and rare gear."
+              : "Clear the rooms, break the gate, defeat the boss. Tuned for one hero or a casual party."}
+          </p>
+          <div className="g-stats" style={{ margin: "9px 0" }}>
+            <div>
+              <span>Enemies</span>
+              <b>Lv {lv}</b>
+            </div>
+            <div>
+              <span>Clears</span>
+              <b>{D[hard ? "h" : "n"] || 0}</b>
+            </div>
+            <div>
+              <span>Advised Base Lv</span>
+              <b className={c.level >= rl ? "g-up" : "g-dn"}>{rl}</b>
+            </div>
+            <div>
+              <span>Advised item level</span>
+              <b className={gear >= ri ? "g-up" : "g-dn"}>
+                {ri} (yours {Math.round(gear)})
+              </b>
+            </div>
+          </div>
+          <p className={D[hard ? "b" : "a"] ? "g-mut" : "g-up"}>
+            {D[hard ? "b" : "a"]
+              ? "First-clear chest opened."
+              : `First clear: a guaranteed two-socket weapon${hard ? ` and the ${cardName(d.boss)}` : ""}.`}
+          </p>
+          {mates.length > 0 && (
+            <div style={{ marginTop: 9 }}>
+              <Seg
+                label="Who goes"
+                v={solo ? 1 : 0}
+                set={(v) => setSolo(v === 1)}
+                opts={[
+                  [0, `With party (${mates.length + 1})`],
+                  [1, "Alone"],
+                ]}
+              />
+              <p className="g-mut" style={{ marginTop: 5 }}>
+                Everyone fights in their own copy of the dungeon. Kills and boss damage are added up for the whole party.
+              </p>
+            </div>
+          )}
+          {c.party && !lead && (
+            <p className="g-mut" style={{ marginTop: 8 }}>
+              Your party leader can open a run for everyone. From here you go in alone.
+            </p>
+          )}
+          <button
+            id="dg-go"
+            className="g-btn pri"
+            style={{ marginTop: 12, width: "100%", minHeight: 48, fontSize: 18 }}
+            disabled={!!block}
+            onClick={() => g.enterDungeon(id, hard, { alone: solo })}
+          >
+            {block || `Enter on ${hard ? "Hard" : "Normal"}`}
+          </button>
+        </div>
+      </div>
+    </Win>
+  );
+}
+/* Summon the party, answer a summons, or follow the leader into a dungeon. */
+function OfferAsk({ g }) {
+  const q = useSignal(g.sig.offer),
+    scr = useSignal(g.sig.screen);
+  useSignal(g.sig.ver);
+  if (!q || scr !== "game" || !g.c) return null;
+  const c = g.c,
+    d = q.kind === "dungeon" ? dungeonBy(q.d) : null,
+    fee = q.k ? warpFee(c, q.k) : 0,
+    why =
+      q.kind === "summon"
+        ? ""
+        : d
+          ? c.level < d.lv
+            ? `You need Base Lv ${d.lv}.`
+            : ""
+          : !placeOpen(c, q.k)
+            ? `Locked for you: reach Base Lv ${ZONES[placeZone(q.k)].min} or walk there once.`
+            : c.gold < fee
+              ? `The warp costs ${fmt(fee)} Zeny and you have ${fmt(c.gold)}.`
+              : "";
+  return (
+    <div className="g-pask g-pan" id="offer" role="alertdialog" aria-label="Party travel">
+      <p>
+        {q.kind === "summon" ? (
+          <>
+            <b>Summon Party?</b> Invite everyone to {placeName(q.k)}.
+          </>
+        ) : d ? (
+          <>
+            <b>{q.from}</b> opens <b>{d.name}</b> on {q.hard ? "Hard" : "Normal"}. Go in?
+          </>
+        ) : (
+          <>
+            <b>{q.from}</b> summons you to <b>{placeName(q.k)}</b>. {fee ? `${fmt(fee)} Zeny.` : "Free."}
+          </>
+        )}
+        {why && (
+          <span className="g-dn">
+            <br />
+            {why}
+          </span>
+        )}
+      </p>
+      <div className="g-btns">
+        <button id="offer-yes" className="g-btn pri" disabled={!!why} onClick={() => g.answerOffer(true)}>
+          {q.kind === "summon" ? "Summon" : "Accept"}
+        </button>
+        <button id="offer-no" className="g-btn" onClick={() => g.answerOffer(false)}>
+          {q.kind === "summon" ? "Not now" : "Decline"}
         </button>
       </div>
     </div>
@@ -30636,155 +33953,6 @@ function BagModal({ g, setTip }) {
           </div>
         </div>
       </div>
-    </Win>
-  );
-}
-/* ---- map ---- */
-function MapModal({ g }) {
-  const cv = useRef(null),
-    c = g.c,
-    w = g.reach,
-    [who, setWho] = useState(null),
-    [, tick] = useState(0),
-    near = g.rift ? [] : g.net.mates,
-    sel = near.find((m) => m.id === who) || near[0];
-  useSignal(g.net.sig);
-  useEffect(() => {
-    const i = setInterval(() => tick((n) => n + 1), 500);
-    return () => clearInterval(i);
-  }, []);
-  useEffect(() => {
-    let raf = 0,
-      n = 0;
-    const f = () => {
-      raf = requestAnimationFrame(f);
-      if (n++ % 4) return;
-      const el = cv.current;
-      if (!el || !w) return;
-      const s = el.clientWidth,
-        d = Math.min(2, window.devicePixelRatio || 1);
-      if (el.width !== Math.round(s * d)) el.width = el.height = Math.round(s * d);
-      while (!w.map || w.mapY < 300) {
-        if (w.mapStep(24)) break;
-        if (w.mapY % 96 === 0) break;
-      }
-      const q = el.getContext("2d");
-      q.setTransform(d, 0, 0, d, 0, 0);
-      q.fillStyle = "#d9c79c";
-      q.fillRect(0, 0, s, s);
-      q.imageSmoothingEnabled = true;
-      if (w.map) q.drawImage(w.map, 0, 0, s, s);
-      const at = (x, y) => [(x / w.mapSpan + 0.5) * s, (y / w.mapSpan + 0.5) * s];
-      for (const z of ZONE_KEYS) {
-        const [a, b] = at(w.boss[z].x, w.boss[z].y);
-        q.fillStyle = "rgba(122,40,58,.92)";
-        q.strokeStyle = "#ffe2a0";
-        q.lineWidth = 2;
-        q.beginPath();
-        q.arc(a, b, 9, 0, TAU);
-        q.fill();
-        q.stroke();
-        q.fillStyle = "#fff4dc";
-        q.font = `700 13px ${FONT_UI}`;
-        q.textAlign = "center";
-        q.textBaseline = "middle";
-        q.fillText("W", a, b + 0.5);
-      }
-      if (!g.rift) {
-        for (const b of g.bots) {
-          const [x, y] = at(b.x, b.y);
-          q.fillStyle = "#8accff";
-          q.beginPath();
-          q.arc(x, y, 2.4, 0, TAU);
-          q.fill();
-        }
-        const Q = g.questSpot();
-        if (Q) {
-          const [x, y] = at(Q.x, Q.y);
-          q.fillStyle = "#ffd84a";
-          q.strokeStyle = "#2a1605";
-          q.lineWidth = 2;
-          poly(q, [x, y - 9, x + 7, y, x, y + 9, x - 7, y]);
-          q.fill();
-          q.stroke();
-        }
-        const [x, y] = at(g.p.x, g.p.y);
-        q.save();
-        q.translate(x, y);
-        q.rotate(g.p.aim);
-        q.fillStyle = "#fff";
-        q.strokeStyle = "#000";
-        q.lineWidth = 2;
-        poly(q, [10, 0, -7, -6.5, -3, 0, -7, 6.5]);
-        q.fill();
-        q.stroke();
-        q.restore();
-      }
-    };
-    f();
-    return () => cancelAnimationFrame(raf);
-  }, [g, w]);
-  const pos = (z) => {
-    const p = z === "hub" ? { x: 0, y: 0 } : w.way[z];
-    const [tx, ty] = { hub: ["-50%", "-50%"], woods: ["-94%", "0%"], ash: ["-6%", "0%"], cavern: ["-50%", "-96%"] }[z];
-    return { left: (p.x / w.mapSpan + 0.5) * 100 + "%", top: (p.y / w.mapSpan + 0.5) * 100 + "%", "--tx": tx, "--ty": ty };
-  };
-  return (
-    <Win g={g} title="The Reach" w={760}>
-      {g.rift && (
-        <p className="g-note" style={{ marginBottom: 10 }}>
-          You are inside a rift. Travelling abandons it.
-        </p>
-      )}
-      <div className="g-map">
-        <canvas ref={cv} />
-        {!g.rift &&
-          g.net.mates.map((m) => (
-            <button
-              key={m.id}
-              className={"g-mm8" + (sel === m ? " on" : "")}
-              style={{ left: (m.x / w.mapSpan + 0.5) * 100 + "%", top: (m.y / w.mapSpan + 0.5) * 100 + "%" }}
-              onClick={() => setWho(m.id)}
-              aria-label={`${m.name}, level ${m.level}`}
-            >
-              <i />
-              <span>{m.name}</span>
-            </button>
-          ))}
-        {["hub", ...ZONE_KEYS].map((z) => (
-          <button key={z} style={pos(z)} disabled={!c.way[z]} onClick={() => g.travel(z)}>
-            {z === "hub" ? "Lanternrest" : ZONES[z].name.replace("The ", "")}
-            {z !== "hub" && `\u2002${ZONES[z].min}-${ZONES[z].max}`}
-          </button>
-        ))}
-      </div>
-      {near.length > 1 && (
-        <div className="g-btns" style={{ marginTop: 9, justifyContent: "flex-start" }}>
-          {near.map((m) => (
-            <button key={m.id} className={"g-btn sm" + (sel === m ? " pri" : "")} onClick={() => setWho(m.id)}>
-              {m.name}
-            </button>
-          ))}
-        </div>
-      )}
-      {sel && (
-        <div className="g-li" style={{ marginTop: 9 }}>
-          <span className="g-dotm" />
-          <div>
-            <h4>{sel.name}</h4>
-            <p className="g-mut">
-              Base Lv {sel.level} {CLASSES[sel.cls].name}
-            </p>
-          </div>
-          <button className="g-btn pri" onClick={() => g.joinMate(sel.id)}>
-            Teleport to Party Member
-          </button>
-        </div>
-      )}
-      <p className="g-mut" style={{ marginTop: 9 }}>
-        Tap a name to travel to a goddess statue you have found. W marks a wyrm's lair, the gold diamond is your quest,{" "}
-        {g.net.peers.size ? "cyan dots are other players." : "blue dots are other players."}
-      </p>
     </Win>
   );
 }
@@ -31290,6 +34458,9 @@ function RiftModal({ g }) {
         </div>
         <button className="g-btn" onClick={() => g.modal("mvp")}>
           Open
+        </button>
+        <button className="g-btn" onClick={() => g.modal("dungeons")}>
+          Dungeons
         </button>
       </div>
       <div className="g-cols">
@@ -31920,6 +35091,13 @@ function SettingsModal({ g }) {
                 ' Safari holds pages to 60 by default. To allow 120, turn off "Prefer Page Rendering Updates near 60fps" in Safari\'s Advanced settings, under Feature Flags.'}
             </p>
           </div>
+          <Toggle
+            id="t-aura"
+            on={s.aura !== false}
+            set={S("aura")}
+            label="Show Lv 99+ Aura"
+            sub="Golden light around heroes at Base Lv 99 and 100"
+          />
           <Toggle id="t-fps" on={s.showFps} set={S("showFps")} label="Show FPS and frame time" />
           <Toggle
             id="t-auto"
@@ -32046,6 +35224,8 @@ const MODALS = {
   skills: SkillsModal,
   party: PartyModal,
   pchat: PartyChatModal,
+  eden: EdenModal,
+  dungeons: DungeonModal,
 };
 function Modals({ g, setTip }) {
   const m = useSignal(g.sig.modal),
@@ -32145,6 +35325,7 @@ export default function Gloamreach() {
       <Modals g={g} setTip={setTip} />
       <InvitePrompt g={g} />
       <PartyAsk g={g} />
+      <OfferAsk g={g} />
       <Toasts g={g} />
       <Tip tip={tip} g={g} />
       <CardNews g={g} />
