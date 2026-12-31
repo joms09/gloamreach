@@ -12,6 +12,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `Gloamreach.jsx` | The same game as one readable React component. |
 | `server/` | The relay: a small WebSocket server that passes movement and combat between players. |
 | `test/lease.js` | A short three-player check that enemies always have exactly one host. It loads helper files (`mp.js`, `play.js` and others) that are not in this repository. |
+| `test/jobs.js` | Checks jobs, old saves and the GM panel's limits. Needs the same helper files. |
 
 ## How multiplayer works
 
@@ -35,6 +36,8 @@ Three constants at the top of `index.html` and `Gloamreach.jsx`:
 | `DEFAULT_SUPABASE_CONFIG` | Project URL and publishable key. The key is public by design. Never put a secret key here. |
 | `DEFAULT_SAVE_SLOT` | `"auto"` gives every player a private save of their own. |
 | `DEFAULT_RELAY_URL` | Address of the relay. Empty means Supabase alone. |
+
+A fourth constant, `DEFAULT_GM_KEY`, sits further down in the code. It is a salted hash that hides the GM test tools; empty turns them off. The check runs in the browser, so it is not server security. The tools work on an unsaved copy of a hero, in solo play only.
 
 The database setup SQL is in the comment at the top of `Gloamreach.jsx`.
 

@@ -338,6 +338,87 @@ const CLASSES = {
 };
 const CLASS_KEYS = Object.keys(CLASSES);
 
+/* ---- Jobs. Each class climbs four tiers. Novice is the game's original strength, so no hero gets weaker.
+   JOB_BASE multiplies the class's own attributes, not gear or spent points. skills: [ability, "pow" or "cd", amount];
+   bonuses from earlier tiers are kept. ---- */
+const JOB_TIER = ["Novice", "1st Job", "2nd Job", "3rd Job"],
+  JOB_LEVEL = [1, 5, 15, 25],
+  JOB_BASE = [1, 1.04, 1.08, 1.12];
+const JOBS = {
+  bladeweaver: [
+    { name: "Novice", skills: [] },
+    {
+      name: "Bladeweaver",
+      skills: [
+        ["twinfang", "pow", 0.1],
+        ["whirl", "cd", 0.1],
+      ],
+    },
+    {
+      name: "Oathblade",
+      skills: [
+        ["crescent", "pow", 0.15],
+        ["leap", "cd", 0.15],
+      ],
+    },
+    {
+      name: "Tempest Knight",
+      skills: [
+        ["tempest", "pow", 0.2],
+        ["oath", "cd", 0.15],
+      ],
+    },
+  ],
+  pyromancer: [
+    { name: "Novice", skills: [] },
+    {
+      name: "Pyromancer",
+      skills: [
+        ["bolt", "pow", 0.1],
+        ["ring", "cd", 0.1],
+      ],
+    },
+    {
+      name: "Emberwright",
+      skills: [
+        ["fireball", "pow", 0.15],
+        ["ward", "cd", 0.15],
+      ],
+    },
+    {
+      name: "Sunflare Sage",
+      skills: [
+        ["meteor", "pow", 0.2],
+        ["cataclysm", "cd", 0.15],
+      ],
+    },
+  ],
+  shadowstalker: [
+    { name: "Novice", skills: [] },
+    {
+      name: "Shadowstalker",
+      skills: [
+        ["knives", "pow", 0.1],
+        ["step", "cd", 0.1],
+      ],
+    },
+    {
+      name: "Duskblade",
+      skills: [
+        ["fan", "pow", 0.15],
+        ["snare", "cd", 0.15],
+      ],
+    },
+    {
+      name: "Nightveil",
+      skills: [
+        ["thousand", "pow", 0.2],
+        ["vanish", "cd", 0.15],
+      ],
+    },
+  ],
+};
+
 /* ---- Abilities. aim: dir = skillshot, point = ground target, self = around you ---- */
 const ABILITIES = {
   twinfang: {
@@ -1379,11 +1460,29 @@ function starterGear(cls) {
     relic: null,
   };
 }
+/* ---- jobs ---- */
+const jobMax = (level) => JOB_LEVEL.filter((l) => level >= l).length - 1;
+/* A save from before jobs (or a damaged value) gets the tier its level has already earned. */
+const fixJob = (job, level) => (Number.isInteger(job) && job >= 0 ? Math.min(job, jobMax(level)) : jobMax(level));
+const nextJob = (c) => (jobMax(c.level) > (c.job || 0) ? (c.job || 0) + 1 : 0);
+const jobName = (c) => (c.job ? JOBS[c.cls][c.job].name : `Novice ${CLASSES[c.cls].name}`);
+const jobMod = (c, id, kind) => {
+  let v = 0;
+  for (let i = 1; i <= (c.job || 0); i++) for (const [a, k, n] of JOBS[c.cls][i].skills) if (a === id && k === kind) v += n;
+  return v;
+};
+const jobPerks = (cls, tier) => [
+  `+${Math.round((JOB_BASE[tier] - 1) * 100)}% base attributes`,
+  ...JOBS[cls][tier].skills.map(
+    ([a, k, n]) => `${ABILITIES[a].name} ${k === "pow" ? "+" : "-"}${Math.round(n * 100)}% ${k === "pow" ? "power" : "cooldown"}`
+  ),
+];
 function newCharacter(cls, name) {
   return {
     cls,
     name: (name || "Wanderer").slice(0, 16),
     level: 1,
+    job: 0,
     xp: 0,
     asc: 0,
     gold: 50,
@@ -1428,6 +1527,7 @@ function repairCharacter(c) {
   out.level = clamp(Math.floor(out.level) || 1, 1, MAX_LEVEL);
   out.xp = Math.max(0, +out.xp || 0);
   out.gold = Math.max(0, Math.floor(+out.gold || 0));
+  out.job = fixJob(c.job, out.level);
   return out;
 }
 const BAG_SIZE = 40;
@@ -1445,8 +1545,9 @@ function computeStats(c, b = {}) {
   }
   const G = (k) => g[k] || 0,
     t = (id) => c.tal[id] || 0,
-    s = {};
-  for (const a of ["str", "agi", "int", "vit"]) s[a] = Math.round(C.base[a] + C.grow[a] * (L - 1) + (c.attr[a] || 0) + G(a));
+    s = {},
+    jb = JOB_BASE[c.job || 0] || 1;
+  for (const a of ["str", "agi", "int", "vit"]) s[a] = Math.round((C.base[a] + C.grow[a] * (L - 1)) * jb + (c.attr[a] || 0) + G(a));
   const main = s[C.main];
   s.crit = Math.min(75, 5 + s.agi * 0.08 + G("crit") + t("embrace") * 2 + (b.crit || 0));
   s.critDmg = 150 + G("critDmg") + t("overheat") * 10 + t("keen") * 10;
@@ -11316,6 +11417,7 @@ class Game {
     this.input = new Input(this);
     this.net = new Net(this);
     this.view = new View(this);
+    this.gm = { ok: false, on: false, god: false };
     this.time = 0;
     this.day = 0.71;
     this.hitStop = 0;
@@ -11359,7 +11461,10 @@ class Game {
     if (k === "master" || k === "sfx" || k === "music") this.snd.volumes();
     if (k === "online") {
       if (!v) this.net.leave();
-      else if (this.p) this.net.join();
+      else if (this.p) {
+        this.gmStop();
+        this.net.join();
+      }
       this.net.bump();
     }
     this.sig.setVer.bump();
@@ -11396,11 +11501,13 @@ class Game {
     this.sig.ver.bump();
   }
   persist(urgent) {
+    if (this.gm.on) return;
     if (this.c && this.sig.screen.v === "game") this.saves.touch(this.c, urgent);
   }
 
   /* ---- session ---- */
   start(cls, name) {
+    this.gm.on = this.gm.god = false;
     this.snd.unlock();
     this.snd.play("portal");
     let c = this.saves.data.chars[cls];
@@ -11437,6 +11544,7 @@ class Game {
     this.persist(true);
   }
   quit() {
+    this.gmStop();
     this.net.leave();
     this.persist(true);
     this.saves.flush();
@@ -11451,6 +11559,7 @@ class Game {
     this.resetField();
   }
   hydrated(took) {
+    this.gmStop();
     if (this.sig.screen.v !== "game" || !this.c) {
       this.changed();
       return;
@@ -12144,7 +12253,7 @@ class Game {
     if (Math.abs(Math.cos(a)) > 0.1) p.face = Math.cos(a) > 0 ? 1 : -1;
     p.back = Math.sin(a) < -0.42;
     p.res -= cost;
-    const cd = ab.cd * (ab.basic ? 1 / (1 + this.s.haste / 100) : 1 - this.s.cdr);
+    const cd = ab.cd * (ab.basic ? 1 / (1 + this.s.haste / 100) : 1 - this.s.cdr) * (1 - jobMod(c, id, "cd"));
     if (multi) {
       p.charges--;
       if (p.cds[i] <= 0) {
@@ -12188,6 +12297,9 @@ class Game {
   area() {
     return this.s.uniq.colossus ? 1.2 : 1;
   }
+  jp(id) {
+    return 1 + jobMod(this.c, id, "pow");
+  }
   useAbility(id, a, tx, ty, echo) {
     const p = this.p,
       s = this.s,
@@ -12210,7 +12322,7 @@ class Game {
         F.slash(p.x, p.y, 26, a, range, arc * 1.12, fin ? 0.26 : 0.2, this.buffs.oath ? "#ff5a5a" : "#9adcff", p.swing, fin ? 1.5 : 1);
         this.after(0.06, () => {
           const n = this.arcHit(p.x, p.y, a, range, arc, {
-            c: fin ? 1.65 : 1,
+            c: (fin ? 1.65 : 1) * this.jp("twinfang"),
             kind: "phys",
             kb: fin ? 90 : 34,
             heavy: fin,
@@ -12234,7 +12346,7 @@ class Game {
             r: 34 * K,
             life: 0.85,
             fx: "crescent",
-            c: i === (n - 1) / 2 ? 1.75 : 1.31,
+            c: (i === (n - 1) / 2 ? 1.75 : 1.31) * this.jp("crescent"),
             pierce: 99,
             kb: 60,
             kind: "phys",
@@ -12298,7 +12410,7 @@ class Game {
           r: 9,
           life: 0.95,
           fx: "bolt",
-          c: 0.95,
+          c: 0.95 * this.jp("bolt"),
           kind: "fire",
           kb: 24,
           burn: 0.2,
@@ -12343,8 +12455,9 @@ class Game {
       }
       case "meteor":
         p.castT = 0.35;
-        this.meteor(tx, ty, 130 * K, 4.2, true);
-        if (t("twinmeteor")) this.after(0.5, () => this.meteor(tx + rnd(-46, 46), ty + rnd(-46, 46), 130 * K, 4.2, true));
+        this.meteor(tx, ty, 130 * K, 4.2 * this.jp("meteor"), true);
+        if (t("twinmeteor"))
+          this.after(0.5, () => this.meteor(tx + rnd(-46, 46), ty + rnd(-46, 46), 130 * K, 4.2 * this.jp("meteor"), true));
         break;
       case "ward":
         p.shield = s.hp * 0.28;
@@ -12374,7 +12487,7 @@ class Game {
             r: 9,
             life: 0.52,
             fx: "knife",
-            c: 0.55,
+            c: 0.55 * this.jp("knives"),
             kind: "shadow",
             kb: 12,
             poison: t("toxic") * 0.07,
@@ -12398,7 +12511,7 @@ class Game {
             r: 10,
             life: 0.56,
             fx: "vknife",
-            c: 0.75,
+            c: 0.75 * this.jp("fan"),
             kind: "shadow",
             kb: 30,
             poison: 1,
@@ -12473,7 +12586,7 @@ class Game {
         kind: "fire",
         col: "#ff7a1a",
         o,
-        boom: { r: 88 * this.area(), c: n > 1 ? 1.4 : 2, burn: 0.8, kb: 90, heavy: true },
+        boom: { r: 88 * this.area(), c: (n > 1 ? 1.4 : 2) * this.jp("fireball"), burn: 0.8, kb: 90, heavy: true },
       });
   }
   meteor(x, y, r, c, big) {
@@ -12622,7 +12735,7 @@ class Game {
     const r = 92 + Math.sin(this.time * 3) * 12;
     if (p.tempT <= 0) {
       p.tempT = 0.25;
-      this.near(p.x, p.y, r + 44, (e) => this.hit(e, { c: 0.7 * (n / 6), kind: "phys", kb: 16, quiet: true }));
+      this.near(p.x, p.y, r + 44, (e) => this.hit(e, { c: 0.7 * (n / 6) * this.jp("tempest"), kind: "phys", kb: 16, quiet: true }));
     }
     if (p.tempL <= 0) {
       p.tempL = 0.42;
@@ -12636,7 +12749,7 @@ class Game {
           r: 13,
           life: 0.5,
           fx: "blade",
-          c: 1.2,
+          c: 1.2 * this.jp("tempest"),
           kind: "phys",
           kb: 30,
           col: "#a8c4ff",
@@ -12719,7 +12832,7 @@ class Game {
     F.slash(e.x, e.y, 24, p.aim, 74, 1.5, 0.18, "#e0c0ff", chance(0.5) ? 1 : -1, 1.3);
     this.swingAnim(0.12, true);
     this.sfx("knives", e);
-    this.near(e.x, e.y, 60, (q) => this.hit(q, { c: 1.6, kind: "shadow", kb: 10, heavy: true, thousand: true }));
+    this.near(e.x, e.y, 60, (q) => this.hit(q, { c: 1.6 * this.jp("thousand"), kind: "shadow", kb: 10, heavy: true, thousand: true }));
     F.shake(0.08);
   }
   endShield() {
@@ -13033,7 +13146,8 @@ class Game {
     this.persist(e.boss || e.elite);
   }
   gainXp(v) {
-    const c = this.c;
+    const c = this.c,
+      had = nextJob(c);
     v = Math.round(v);
     c.xp += v;
     if (this.p) this.fx.text(this.p.x, this.p.y, 74, `+${fmt(v)} XP`, "xp");
@@ -13070,6 +13184,7 @@ class Game {
       "level"
     );
     this.sig.levels.set(c.level);
+    if (!had && nextJob(c)) this.toast(`Job change ready: ${JOBS[c.cls][nextJob(c)].name}. Open your character.`, "quest");
     this.changed();
     this.net.track();
     this.persist(true);
@@ -13079,7 +13194,7 @@ class Game {
   /* ---- player harm ---- */
   hurt(v, src, o = {}) {
     const p = this.p;
-    if (!p || p.state === "dead") return false;
+    if (!p || p.state === "dead" || this.gm.god) return false;
     if (p.inv > 0) {
       if (!p.dodgeT || this.time - p.dodgeT > 0.25) {
         p.dodgeT = this.time;
@@ -15963,6 +16078,29 @@ Object.assign(Game.prototype, {
     if (!this.pay({ herb: 2 })) return;
     this.c.pots[k] += 2;
     this.act("potion");
+  },
+  /* One tier per press. Health keeps its share of the new maximum; nothing else about the hero changes. */
+  changeJob() {
+    const c = this.c,
+      p = this.p,
+      n = nextJob(c);
+    if (!n || !p || p.state === "dead") return false;
+    if (this.combat > 0) {
+      this.toast("You can't change jobs while in combat", "warn");
+      this.snd.play("deny");
+      return false;
+    }
+    c.job = n;
+    this.recalc();
+    this.snd.play("level");
+    const F = this.fx;
+    F.ring(p.x, p.y, 10, 210, 0.9, "#ffd98a", 24);
+    F.flash(p.x, p.y, 30, 230, "#ffe6a8", 0.7);
+    for (let i = 0; i < 50; i++) F.ember(p.x, p.y, rnd(0, 60), "#ffd98a", { r: 34, up: 3, life: 1.4, s: 9 });
+    this.banner(JOBS[c.cls][n].name, JOB_TIER[n], "level");
+    this.changed();
+    this.persist(true);
+    return true;
   },
   spend(a, n = 1) {
     const c = this.c;
@@ -22038,6 +22176,12 @@ const CSS = `
 .g-track{background:linear-gradient(90deg,rgba(66,45,32,.6),rgba(66,45,32,.82))}
 .touch .g-chat .log{background:linear-gradient(90deg,rgba(66,45,32,.5),rgba(66,45,32,.12))}
 .g-win .g-rng input{accent-color:#a2641e}
+/* jobs */
+.g-job{display:block!important;max-width:100%;margin:0 0 4px!important;padding:1px 9px 2px!important;border-radius:9px;border:1px solid #c8994e!important;background:#f8edd0!important;color:#5a3420!important;font:700 12.5px/1.25 "Alegreya Sans",sans-serif!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.g-job.on{background:linear-gradient(#ffe39a,#e8b04e)!important;color:#40260f!important;box-shadow:0 0 9px rgba(255,214,120,.9)}.g-job.gm{background:#8f3b34!important;border-color:#f0b0a0!important;color:#fff0e6!important}
+.g-jobs{margin-top:16px;display:grid;gap:7px}.g-jobs .g-h{margin-bottom:0!important}.g-jobs ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.g-jobs li{display:grid;align-content:center;justify-items:center;gap:1px;min-height:62px;padding:5px 3px;border-radius:6px;border:1px solid rgba(150,104,50,.4);background:rgba(255,250,234,.7);text-align:center;line-height:1.1}.g-jobs li b{font-size:14px}.g-jobs li small{font-size:12px;color:var(--mut)}.g-jobs li.done{background:#e6edc4}.g-jobs li.on{background:#fbe0a2;border-color:#b98334;box-shadow:0 0 0 1px #b98334}.g-jobs p{font-size:14.5px;line-height:1.3}
+@media(max-width:760px){.g-top{top:calc(131px + var(--st))}.touch .g-chat{top:calc(194px + var(--st))}}
+@media(max-height:520px){.g-top{top:calc(8px + var(--st))}.touch .g-chat{top:auto}.touch .g-track,.touch .g-rift{top:calc(124px + var(--st))}}
 `;
 
 /* ---- small shared pieces ---- */
@@ -22403,6 +22547,21 @@ function UnitFrame({ g }) {
           <b>{c.name}</b>
           <span>{fmt(c.gold)} gold</span>
         </div>
+        <button
+          className={"g-job" + (g.gm.on ? " gm" : nextJob(c) ? " on" : "")}
+          onClick={() => {
+            if (g.gm.on) g.setTab = "gm";
+            g.modal(g.gm.on ? "settings" : "char");
+          }}
+        >
+          {g.gm.on
+            ? "GM test copy, not saving"
+            : nextJob(c)
+              ? `Change job: ${JOBS[c.cls][nextJob(c)].name}`
+              : c.job
+                ? `${JOB_TIER[c.job]}: ${jobName(c)}`
+                : jobName(c)}
+        </button>
         <div className="g-bar">
           <i className="lag" ref={s("lag")} />
           <i ref={s("hp")} />
@@ -22641,7 +22800,7 @@ function RightCol({ g, touch }) {
           {touch && (
             <>
               <div className="g-row">
-                <IconBtn n="char" label="Character" badge={c.attrPts} onClick={() => g.modal("char")} />
+                <IconBtn n="char" label="Character" badge={c.attrPts + (nextJob(c) ? 1 : 0)} onClick={() => g.modal("char")} />
                 <IconBtn n="talents" label="Talents" badge={pts} onClick={() => g.modal("talents")} />
               </div>
               <div className="g-row">
@@ -22829,7 +22988,7 @@ function ActionBar({ g, setTip }) {
         })}
       </div>
       <div className="g-slots">
-        <IconBtn n="char" k="C" label="Character" badge={c.attrPts} onClick={() => g.modal("char")} />
+        <IconBtn n="char" k="C" label="Character" badge={c.attrPts + (nextJob(c) ? 1 : 0)} onClick={() => g.modal("char")} />
         <IconBtn n="talents" k="K" label="Talents" badge={c.talentPts} onClick={() => g.modal("talents")} />
         <IconBtn n="bag" k="I" label="Bag" onClick={() => g.modal("bag")} />
         <IconBtn n="map" k="M" label="Map" onClick={() => g.modal("map")} />
@@ -23124,6 +23283,276 @@ function Hud({ g, setTip }) {
   );
 }
 
+/* ============================ 12b. GM TOOLS (testing only) ================================
+   Hidden unless DEFAULT_GM_KEY is set and the page is opened with #gm at the end of its address.
+   GM mode works on a throwaway copy of the hero: nothing is saved while it runs, and the real hero
+   comes back when it ends. It only starts with multiplayer switched off, and it ends if multiplayer
+   is switched on, so nothing it does is sent to anyone.
+   The key is a salted PBKDF2 hash ("rounds.salt.hash", made by gm-key.js), never the passphrase.
+   The check runs in the browser: it hides these tools from players, it is not server security. */
+const DEFAULT_GM_KEY = "600000.Mvj1eqeF7w9suqNLxhL7Hw==.PQAbR+45ho2mxxmlqsxAFgX+dEF/faieK0ifjg3QRDg=";
+const gmWanted = () => !!DEFAULT_GM_KEY && typeof window !== "undefined" && window.location.hash === "#gm";
+async function gmCheck(pass) {
+  const S = window.crypto && window.crypto.subtle,
+    [n, salt, want] = DEFAULT_GM_KEY.split("."),
+    B = (s) => Uint8Array.from(window.atob(s), (c) => c.charCodeAt(0));
+  if (!S) throw new Error("This page needs https to check the passphrase.");
+  const key = await S.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]),
+    got = new Uint8Array(await S.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: B(salt), iterations: +n }, key, 256)),
+    ref = B(want);
+  let bad = got.length ^ ref.length;
+  for (let i = 0; i < ref.length; i++) bad |= got[i] ^ ref[i];
+  return bad === 0;
+}
+Object.assign(Game.prototype, {
+  gmStart() {
+    if (!this.gm.ok || this.gm.on || !this.c || !this.p) return;
+    if (this.net.on) {
+      this.toast("Turn off Multiplayer shard in Controls first", "warn");
+      return;
+    }
+    if (this.rift) {
+      this.toast("Leave the rift first", "warn");
+      return;
+    }
+    this.persist(true);
+    this.gm.real = this.c;
+    this.gm.on = true;
+    this.c = JSON.parse(JSON.stringify(this.c));
+    this.recalc();
+    this.changed();
+    this.sig.setVer.bump();
+  },
+  /* Drops the copy and everything it left in the world, then brings the real hero back to town. */
+  gmStop() {
+    if (!this.gm.on) return;
+    const real = this.gm.real;
+    if (this.rift) this.leaveRift(true);
+    this.gm.on = this.gm.god = false;
+    this.gm.real = null;
+    if (!this.p) return;
+    this.c = this.saves.data.chars[real.cls] || real;
+    this.buffs = {};
+    this.resetField();
+    this.recalc();
+    const s = this.world.spawn,
+      p = this.p;
+    p.state = "idle";
+    p.x = p.px = s.x;
+    p.y = p.py = s.y;
+    p.hp = this.s.hp;
+    p.cds.fill(0);
+    this.sig.dead.set(null);
+    this.view.snap();
+    this.changed();
+    this.sig.setVer.bump();
+  },
+  gmDo(what, v) {
+    if (!this.gm.on || this.net.on) return;
+    const c = this.c,
+      p = this.p;
+    if (what === "level") {
+      v = clamp(Math.round(v), 1, MAX_LEVEL);
+      const d = v - c.level;
+      if (d > 0) {
+        c.talentPts += d;
+        c.attrPts += d * 3;
+      }
+      c.level = v;
+      c.xp = 0;
+    } else if (what === "job") c.job = clamp(v, 0, 3);
+    else if (what === "gold") c.gold += 10000;
+    else if (what === "mats") for (const k in c.mats) c.mats[k] += 50;
+    else if (what === "pots") for (const k in c.pots) c.pots[k] += 10;
+    else if (what === "item") {
+      if (c.bag.length < BAG_SIZE) c.bag.push(rollItem({ cls: c.cls, ilvl: c.level, rar: v }));
+      else this.toast("Your bag is full", "warn");
+    } else if (what === "heal") {
+      if (p.state === "dead") return;
+      p.hp = this.s.hp;
+      p.res = 100;
+      p.sta = P_MAXSTA;
+      p.cds.fill(0);
+    } else if (what === "ways") c.way = { hub: 1, ...Object.fromEntries(ZONE_KEYS.map((z) => [z, 1])) };
+    else if (what === "day") this.day = v;
+    else if (what === "god") this.gm.god = v;
+    else if (what === "spawn") {
+      let x = p.x + Math.cos(p.aim) * 170,
+        y = p.y + Math.sin(p.aim) * 170;
+      for (let i = 0; i < 12 && this.world.solid(x, y) < 18; i++) {
+        x = lerp(x, p.x, 0.15);
+        y = lerp(y, p.y, 0.15);
+      }
+      this.makeEnemy(v.type, x, y, c.level, { elite: v.elite });
+    }
+    this.recalc();
+    this.changed();
+    this.sig.setVer.bump();
+  },
+});
+function GmTab({ g }) {
+  useSignal(g.sig.setVer);
+  useSignal(g.sig.ver);
+  useSignal(g.net.sig);
+  const [pass, setPass] = useState(""),
+    [msg, setMsg] = useState(""),
+    [busy, setBusy] = useState(false),
+    [type, setType] = useState("wolf"),
+    c = g.c,
+    G = g.gm,
+    Do = (k, v) => () => g.gmDo(k, v);
+  const unlock = async () => {
+    if (busy || !pass) return;
+    setBusy(true);
+    setMsg("");
+    let ok = false,
+      why = "That passphrase isn't right.";
+    try {
+      ok = await gmCheck(pass);
+    } catch (e) {
+      why = e.message;
+    }
+    if (!ok) await new Promise((r) => setTimeout(r, 1500));
+    setPass("");
+    setBusy(false);
+    if (ok) {
+      G.ok = true;
+      g.sig.setVer.bump();
+    } else setMsg(why);
+  };
+  if (!G.ok)
+    return (
+      <div className="g-set">
+        <p>For testing the game. Enter the GM passphrase to continue.</p>
+        <div className="g-row">
+          <input
+            id="gm-pass"
+            className="g-in"
+            style={{ flex: 1 }}
+            type="password"
+            value={pass}
+            onChange={(e) => setPass(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && unlock()}
+            aria-label="GM passphrase"
+            placeholder="GM passphrase"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+          <button className="g-btn pri" disabled={busy || !pass} onClick={unlock}>
+            {busy ? "Checking..." : "Unlock"}
+          </button>
+        </div>
+        {msg && (
+          <p className="g-dn" role="status">
+            {msg}
+          </p>
+        )}
+      </div>
+    );
+  if (!c || !g.p)
+    return (
+      <div className="g-set">
+        <p>Unlocked. Enter the game with a hero to use the tools.</p>
+      </div>
+    );
+  return (
+    <div className="g-set">
+      <Toggle
+        id="t-gm"
+        on={G.on}
+        set={(v) => (v ? g.gmStart() : g.gmStop())}
+        label="GM mode"
+        sub="Uses a test copy of your hero. Nothing is saved, and your real hero returns when you turn this off."
+      />
+      {!G.on && g.net.on && <div className="g-note">GM mode only works in solo play. Turn off "Multiplayer shard" in Controls first.</div>}
+      {G.on && (
+        <>
+          <Toggle id="t-god" on={G.god} set={(v) => g.gmDo("god", v)} label="Can't be hurt" />
+          <div>
+            <div className="l">Level</div>
+            <Range id="gm-level" label="Level" v={c.level} min={1} max={MAX_LEVEL} unit="" set={(v) => g.gmDo("level", v)} />
+          </div>
+          <div>
+            <div className="l">Job</div>
+            <Seg
+              label="Job"
+              v={c.job}
+              set={(v) => g.gmDo("job", v)}
+              opts={JOB_TIER.map((t, i) => [i, t, i ? JOBS[c.cls][i].name : undefined])}
+            />
+          </div>
+          <div>
+            <div className="l">Give</div>
+            <div className="g-btns">
+              <button className="g-btn sm" onClick={Do("gold")}>
+                10,000 gold
+              </button>
+              <button className="g-btn sm" onClick={Do("mats")}>
+                50 of each material
+              </button>
+              <button className="g-btn sm" onClick={Do("pots")}>
+                10 of each potion
+              </button>
+              <button className="g-btn sm" onClick={Do("item", 3)}>
+                Epic item
+              </button>
+              <button className="g-btn sm" onClick={Do("item", 4)}>
+                Legendary item
+              </button>
+            </div>
+          </div>
+          <div>
+            <div className="l">Spawn an enemy</div>
+            <div className="g-row">
+              <select
+                id="gm-type"
+                className="g-in"
+                style={{ flex: 1 }}
+                value={type}
+                onChange={(e) => setType(e.target.value)}
+                aria-label="Enemy type"
+              >
+                {Object.keys(ENEMIES).map((k) => (
+                  <option key={k} value={k}>
+                    {ENEMIES[k].name}
+                  </option>
+                ))}
+              </select>
+              <button className="g-btn sm" onClick={Do("spawn", { type, elite: false })}>
+                Normal
+              </button>
+              <button className="g-btn sm" onClick={Do("spawn", { type, elite: true })}>
+                Elite
+              </button>
+            </div>
+          </div>
+          <div>
+            <div className="l">World</div>
+            <div className="g-btns">
+              <button className="g-btn sm" onClick={Do("heal")}>
+                Heal and reset cooldowns
+              </button>
+              <button className="g-btn sm" onClick={Do("ways")}>
+                Awaken all goddess statues
+              </button>
+              <button className="g-btn sm" onClick={Do("day", 0.5)}>
+                Noon
+              </button>
+              <button className="g-btn sm" onClick={Do("day", 0.74)}>
+                Dusk
+              </button>
+              <button className="g-btn sm" onClick={Do("day", 0)}>
+                Midnight
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /* ---- items ---- */
 function ItemBtn({ it, on, onClick, setTip, c, empty, arrow }) {
   if (!it)
@@ -23261,6 +23690,44 @@ const betterThanWorn = (c, it) => {
 };
 
 /* ---- character ---- */
+function JobPanel({ g }) {
+  const c = g.c,
+    T0 = JOBS[c.cls],
+    j = c.job || 0,
+    n = nextJob(c),
+    up = j < 3 ? j + 1 : 0;
+  return (
+    <div className="g-jobs">
+      <h3 className="g-h">Job</h3>
+      <ol>
+        {T0.map((t, i) => (
+          <li key={i} className={i === j ? "on" : i < j ? "done" : ""} aria-current={i === j ? "step" : undefined}>
+            <small>{JOB_TIER[i]}</small>
+            {i > 0 && <b>{t.name}</b>}
+            <small>Level {JOB_LEVEL[i]}</small>
+          </li>
+        ))}
+      </ol>
+      {j > 0 && (
+        <p>
+          <b>Now:</b> {[jobPerks(c.cls, j)[0], ...T0.slice(1, j + 1).flatMap((t, i) => jobPerks(c.cls, i + 1).slice(1))].join(", ")}.
+        </p>
+      )}
+      {up > 0 ? (
+        <>
+          <p className="g-mut">
+            <b>{T0[up].name}:</b> {jobPerks(c.cls, up).join(", ")}.
+          </p>
+          <button className={"g-btn" + (n ? " pri" : "")} disabled={!n} onClick={() => g.changeJob()}>
+            {n ? `Change job to ${T0[n].name}` : `Next job at level ${JOB_LEVEL[up]}`}
+          </button>
+        </>
+      ) : (
+        <p className="g-mut">You have reached the highest job.</p>
+      )}
+    </div>
+  );
+}
 function CharModal({ g, setTip }) {
   const c = g.c,
     s = computeStats(c),
@@ -23290,7 +23757,7 @@ function CharModal({ g, setTip }) {
       <div className="g-cols">
         <div>
           <p className="g-mut" style={{ marginBottom: 8 }}>
-            Level {c.level} {C.name}
+            Level {c.level} {jobName(c)}
             {c.asc ? `, Ascension ${c.asc}` : ""}. {fmt(c.kills)} kills, {c.done} quests, best rift +{c.rift.best}.
           </p>
           <div className="g-doll">
@@ -23323,6 +23790,7 @@ function CharModal({ g, setTip }) {
               </button>
             </div>
           )}
+          <JobPanel g={g} />
         </div>
         <div>
           <h3 className="g-h">Attributes{c.attrPts > 0 && <span className="g-up"> ({c.attrPts} to spend)</span>}</h3>
@@ -24708,6 +25176,7 @@ function SettingsModal({ g }) {
       ["sound", "Sound"],
       ["cloud", "Cloud sync"],
       ["saves", "Saves"],
+      ...(g.gm.ok || gmWanted() ? [["gm", "GM"]] : []),
     ],
     fs = typeof document !== "undefined" && document.fullscreenEnabled;
   return (
@@ -24872,6 +25341,7 @@ function SettingsModal({ g }) {
       )}
       {tab === "cloud" && <CloudTab g={g} />}
       {tab === "saves" && <SavesTab g={g} />}
+      {tab === "gm" && <GmTab g={g} />}
       {inGame && (
         <div className="g-btns" style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--ln)" }}>
           {g.rift && (
