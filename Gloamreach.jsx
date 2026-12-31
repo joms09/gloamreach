@@ -11943,6 +11943,7 @@ class Game {
       path: new Signal(null),
     };
     this.path = null;
+    this.farm = null;
     this.trackId = null;
     this.rates = null;
     this.gmSeen = new Set();
@@ -12307,7 +12308,10 @@ class Game {
     this.stepItems(dt);
     if (this.rift) this.stepRift(dt);
     if (this.tick % 20 === 0) this.manage();
-    if (this.tick % 60 === 0) this.gmTick();
+    if (this.tick % 60 === 0) {
+      this.gmTick();
+      this.farmTick();
+    }
     if (this.tick % 9 === 0) this.scan();
     this.chatter(dt);
     this.saveT += dt;
@@ -12454,7 +12458,7 @@ class Game {
     const raw = I.moveVec(),
       mv = this.pathVec(raw);
     if (p.autoT > 0) p.autoT -= dt;
-    const A = p.autoT > 0 ? { a: p.autoA } : this.path ? null : I.aimVec(p);
+    const A = p.autoT > 0 ? { a: p.autoA } : this.path || (this.farm && this.farm.hold <= this.time) ? null : I.aimVec(p);
     if (A) p.aim = A.a;
     else if (hyp(mv.x, mv.y) > 0.1 && p.atk < 0) p.aim = Math.atan2(mv.y, mv.x);
     if (p.state !== "dash" && (p.atk >= 0 || !this.touch || hyp(mv.x, mv.y) < 0.1)) {
@@ -16956,7 +16960,10 @@ class Input {
     else if (c === "KeyF") this.taps.add("act");
     else if (c === "Tab") this.taps.add("tab");
     else if (c === "KeyR") g.setAuto(!g.c.auto);
-    else if (/^Digit[1-6]$/.test(c)) this.queue = { i: +c[5] - 1 };
+    else if (c === "KeyG" && g.gm.ok) {
+      if (g.farm) g.stopFarm();
+      else g.setFarm(g.farmOpt);
+    } else if (/^Digit[1-6]$/.test(c)) this.queue = { i: +c[5] - 1 };
   }
   down(e) {
     const g = this.g;
@@ -19103,6 +19110,329 @@ Object.assign(Game.prototype, {
   },
 });
 
+/* ---- GM auto farm ----
+   Hunts one zone by itself: finds monsters, walks to them, fights, drinks, loots and comes back after a death.
+   Only runs while the GM tools are unlocked, only in the open world, and it is never saved. */
+const FARM_SKILLS = {
+  bladeweaver: [
+    [4, (f) => f.d < 150],
+    [5, (f) => f.near >= 4 || f.big],
+    [3, (f) => f.d > 110 && f.d < 330],
+    [2, (f) => f.near >= 2 && f.d < 95],
+    [1, (f) => f.d < 260],
+  ],
+  pyromancer: [
+    [4, (f) => f.hp < 0.65],
+    [5, (f) => f.near >= 4 || f.big],
+    [2, (f) => f.d < 150],
+    [3, () => true],
+    [1, (f) => f.res > 30],
+  ],
+  shadowstalker: [
+    [4, (f) => f.hp < 0.3],
+    [5, (f) => f.near >= 4 || f.big],
+    [3, (f) => f.near >= 2],
+    [1, (f) => f.near >= 2 || f.big],
+  ],
+};
+const FARM_DEFAULT = { zone: "", what: "any", skills: true, pots: true, loot: true, tidy: false, boss: false };
+Object.assign(Game.prototype, {
+  /* Turns it on with these choices, or changes them while it runs. */
+  setFarm(o) {
+    const no = (t) => {
+      this.toast(t, "warn");
+      this.snd.play("deny");
+      return false;
+    };
+    if (!this.gm.ok || !this.c || !this.p) return false;
+    if (this.p.state === "dead") return no("You can't do that right now");
+    if (this.world.kind !== "reach") return no("Leave the rift first");
+    const O = { ...FARM_DEFAULT, ...o };
+    if (!ZONE_KEYS.includes(O.zone))
+      O.zone = ZONE_KEYS.includes(this.world.zoneAt(this.p.x, this.p.y)) ? this.world.zoneAt(this.p.x, this.p.y) : "woods";
+    if (O.what !== "any" && O.what !== "elite" && !ZONE_MOBS[O.zone].includes(O.what)) O.what = "any";
+    this.gmTouch();
+    this.stopPath();
+    this.input.release();
+    this.farm = {
+      ...O,
+      t: 0,
+      kills: 0,
+      gold: this.c.gold,
+      deaths: [],
+      bad: new Map(),
+      seen: new Map(),
+      goal: null,
+      pts: [],
+      i: 0,
+      at: 0,
+      hold: 0,
+      x: this.p.x,
+      y: this.p.y,
+      still: 0,
+    };
+    if (this.world.zoneAt(this.p.x, this.p.y) !== O.zone) this.gmGo("way:" + O.zone);
+    this.toast(`Auto farm on: ${ZONES[O.zone].name}`, "quest");
+    this.sig.modal.set(null);
+    this.changed();
+    this.sig.setVer.bump();
+    return true;
+  },
+  stopFarm(why) {
+    const F = this.farm;
+    if (!F) return;
+    this.farm = null;
+    this.toast(why || `Auto farm off. ${F.kills} kills, ${fmt(Math.max(0, this.c.gold - F.gold))} Zeny`, "info");
+    this.changed();
+    this.sig.setVer.bump();
+    this.persist(true);
+  },
+  /* Once a second: get back up, keep room in the bag, and give up if the place is too dangerous. */
+  farmTick() {
+    const F = this.farm,
+      p = this.p;
+    if (!F) return;
+    if (!this.gm.ok || !p || this.world.kind !== "reach") {
+      this.stopFarm();
+      return;
+    }
+    if (p.state === "dead") {
+      if (p.st < 2) return;
+      F.deaths = F.deaths.filter((t) => this.time - t < 180);
+      F.deaths.push(this.time);
+      this.respawn();
+      if (F.deaths.length >= 5) {
+        this.stopFarm("Auto farm stopped: five deaths in three minutes");
+        return;
+      }
+      this.gmGo("way:" + F.zone);
+      F.goal = null;
+      return;
+    }
+    if (F.tidy && this.c.bag.length >= BAG_SIZE - 4) {
+      const c = this.c,
+        L = c.bag.filter((x) => x.rar <= 1 && !x.cards && !x.broken && !(x.up > 0) && !betterThanWorn(c, x)).map((x) => x.id);
+      if (L.length) this.salvage(L);
+    }
+    this.changed();
+  },
+  farmWants(e) {
+    const F = this.farm;
+    return (
+      this.alive(e) &&
+      !e.hidden &&
+      (e.boss ? F.boss : F.what === "any" || (F.what === "elite" ? e.elite : e.type === F.what)) &&
+      !((F.bad.get(e.id) || 0) > this.time) &&
+      this.world.zoneAt(e.x, e.y) === F.zone
+    );
+  },
+  /* Loot first, then the nearest monster, then the nearest camp that should have some. */
+  farmGoal() {
+    const F = this.farm,
+      p = this.p,
+      T = this.time,
+      full = this.c.bag.length >= BAG_SIZE;
+    let b = null,
+      m = 1e9;
+    const near = this.enemies.some((e) => this.alive(e) && !e.boss && hyp(e.x - p.x, e.y - p.y) < 130);
+    if (F.loot && !near) {
+      for (const o of this.items) {
+        if (o.t < 0.5 || o.hold || (o.kind === "item" && full) || (F.bad.get(o.id) || 0) > T) continue;
+        const d = hyp(o.x - p.x, o.y - p.y);
+        if (d < 480 && d < m) {
+          m = d;
+          b = { k: "loot", id: o.id, o, x: o.x, y: o.y };
+        }
+      }
+      if (b) return b;
+    }
+    for (const e of this.enemies) {
+      if (!this.farmWants(e)) continue;
+      const d = hyp(e.x - p.x, e.y - p.y);
+      if (d < m && d < 1500) {
+        m = d;
+        b = { k: "mob", id: e.id, o: e, x: e.x, y: e.y };
+      }
+    }
+    if (b) return b;
+    const cx = Math.floor(p.x / CHUNK),
+      cy = Math.floor(p.y / CHUNK);
+    for (let j = -4; j <= 4; j++)
+      for (let i = -4; i <= 4; i++) {
+        const k = this.world.chunk(cx + i, cy + j).camp;
+        if (!k || k.z !== F.zone) continue;
+        const id = "k" + Math.round(k.x) + "." + Math.round(k.y);
+        if ((F.seen.get(id) || 0) > T || (F.bad.get(id) || 0) > T) continue;
+        const d = hyp(k.x - p.x, k.y - p.y) + Math.max(0, k.until - T) * 120;
+        if (d < m) {
+          m = d;
+          b = { k: "camp", id, o: k, x: k.x, y: k.y };
+        }
+      }
+    if (!b) {
+      F.seen.clear();
+      const q = onRoad(F.zone, rnd(900, 1900));
+      b = { k: "road", id: "r" + Math.floor(q.x), o: q, x: q.x, y: q.y };
+    }
+    return b;
+  },
+  farmSkip(sec) {
+    const F = this.farm;
+    if (F.goal) F.bad.set(F.goal.id, this.time + sec);
+    F.goal = null;
+    F.pts = [];
+    F.still = 0;
+    if (F.bad.size > 200) F.bad.clear();
+  },
+  /* The legs and hands for one step. Moving yourself takes over, and it carries on shortly after you let go. */
+  farmVec(raw) {
+    const F = this.farm,
+      p = this.p,
+      s = this.s,
+      T = this.time,
+      stay = { x: 0, y: 0 };
+    if (hyp(raw.x, raw.y) > 0.1 || p.dashBuf > 0) {
+      F.hold = T + 1.2;
+      F.goal = null;
+      F.pts = [];
+      return raw;
+    }
+    if (F.hold > T || this.sig.modal.v || this.input.locked() || this.sig.card.v || this.gathering || p.state !== "idle") return stay;
+    F.t += STEP;
+    if (F.pots && this.combat > 0) {
+      if (p.hp < s.hp * 0.45 && p.potQ <= 0 && this.c.pots.hp > 0) this.potion("hp");
+      if (F.skills && this.c.cls !== "bladeweaver" && p.res < 18 && p.potE <= 0 && this.c.pots.en > 0) this.potion("en");
+    }
+    if (F.t - F.at > 0.3) {
+      F.at = F.t;
+      let g = F.goal;
+      const gone = !g || (g.k === "loot" ? !this.items.includes(g.o) : g.k === "mob" ? !this.farmWants(g.o) : true);
+      if (gone || (g.k === "mob" && F.t - (g.t || 0) > 2 && hyp(g.o.x - p.x, g.o.y - p.y) > 220)) {
+        const n = this.farmGoal();
+        if (!g || n.id !== g.id) {
+          F.goal = g = { ...n, t: F.t, hp: n.o.hp, hpT: F.t };
+          F.pts = [];
+          F.still = 0;
+          if (g.k === "mob") this.setTarget(g.o);
+        }
+      }
+      g.x = g.o.x;
+      g.y = g.o.y;
+      if (hyp(p.x - F.x, p.y - F.y) < 8 && !F.fight && p.atk < 0) {
+        if (++F.still > 4) {
+          this.farmSkip(g.k === "loot" ? 120 : 25);
+          F.x = p.x;
+          F.y = p.y;
+          return stay;
+        }
+        F.pts = [];
+      } else F.still = 0;
+      F.x = p.x;
+      F.y = p.y;
+      if (g.k === "mob") {
+        if (g.o.hp < g.hp) {
+          g.hp = g.o.hp;
+          g.hpT = F.t;
+        } else if (F.fight && F.t - g.hpT > 7) {
+          this.farmSkip(40);
+          return stay;
+        }
+        if (!F.fight) g.hpT = F.t;
+      }
+      const G = { x: g.x, y: g.y };
+      if (this.clearLine(p, G)) {
+        F.pts = [G];
+        F.i = 0;
+      } else if (!F.pts.length || F.i >= F.pts.length || !F.to || hyp(F.to.x - g.x, F.to.y - g.y) > 90) {
+        const L = this.route(p, G);
+        if (!L) {
+          this.farmSkip(60);
+          return stay;
+        }
+        F.pts = L;
+        F.i = 0;
+        F.to = G;
+      }
+      for (let k = Math.min(F.pts.length - 1, F.i + 9); k > F.i; k--)
+        if (this.clearLine(p, F.pts[k])) {
+          F.i = k;
+          break;
+        }
+    }
+    const g = F.goal;
+    if (!g) return stay;
+    if (g.k === "mob" && this.farmFight(g.o)) return stay;
+    F.fight = false;
+    if ((g.k === "camp" || g.k === "road") && hyp(g.x - p.x, g.y - p.y) < 90) {
+      F.seen.set(g.id, T + 25);
+      F.goal = null;
+      return stay;
+    }
+    while (F.i < F.pts.length - 1 && hyp(F.pts[F.i].x - p.x, F.pts[F.i].y - p.y) < 24) F.i++;
+    const n = F.pts[F.i];
+    if (!n) return stay;
+    const dx = n.x - p.x,
+      dy = n.y - p.y,
+      l = hyp(dx, dy);
+    return l < 5 ? stay : { x: dx / l, y: dy / l };
+  },
+  /* True while standing still to attack; false means keep walking closer. */
+  farmFight(e) {
+    const F = this.farm,
+      p = this.p,
+      c = this.c,
+      reach = AUTO_REACH[c.cls];
+    let d = 1e9,
+      x = e.x,
+      y = e.y;
+    this.parts(e, (ex, ey, r) => {
+      const q = hyp(ex - p.x, ey - p.y) - r;
+      if (q < d) {
+        d = q;
+        x = ex;
+        y = ey;
+      }
+      return false;
+    });
+    const L = F.fight ? reach : reach * 0.8,
+      melee = c.cls === "bladeweaver";
+    if (d > (melee && F.skills ? 330 : L) || (!melee && !this.clearLine(p, { x, y }) && d > 60)) {
+      F.fight = false;
+      return false;
+    }
+    const lead = melee ? 0 : clamp(d / 700, 0, 0.4),
+      a = Math.atan2(y + (e.vy || 0) * lead - p.y, x + (e.vx || 0) * lead - p.x);
+    if (p.gcd <= 0 && !p.buf && !(p.whirl > 0)) {
+      let near = 0;
+      for (const q of this.enemies) if (this.alive(q) && hyp(q.x - x, q.y - y) < 190) near++;
+      const f = { d, near, big: e.elite || !!e.boss, hp: p.hp / this.s.hp, res: p.res },
+        go = (i) => {
+          const ab = ABILITIES[CLASSES[c.cls].abilities[i]];
+          if (c.level < ab.lvl || p.cds[i] > 0 || p.res < ab.cost) return false;
+          p.autoA = a;
+          p.autoT = 0.28;
+          return this.tryCast(i, { a, k: ab.range ? clamp((d + 12) / ab.range, 0.1, 1) : 1 });
+        };
+      if (F.skills)
+        for (const [i, when] of FARM_SKILLS[c.cls])
+          if (when(f) && go(i)) {
+            F.fight = d <= L;
+            return d <= L;
+          }
+      if (d <= L) go(0);
+    }
+    F.fight = d <= L;
+    return F.fight;
+  },
+});
+{
+  const drop = Game.prototype.drop;
+  Game.prototype.drop = function (e) {
+    if (this.farm) this.farm.kills++;
+    return drop.call(this, e);
+  };
+}
+
 /* ---- GM: live tools shared with the shard ----
    The passphrase never leaves the GM's device. It proves itself against a salted hash, and it also derives a signing key.
    The page carries only the public half, so every client can check a GM message but only the GM can make one.
@@ -19434,6 +19764,7 @@ Object.assign(Game.prototype, {
     this.saves.backup("Before GM changes");
   },
   gmCalm() {
+    this.stopFarm();
     const G = this.gm;
     if (!G.god && G.speed === 1) return;
     G.god = false;
@@ -19565,6 +19896,7 @@ Object.assign(Game.prototype, {
     this.stopPath();
     const [k, v] = to.split(":");
     if (k === "mvp" || k === "rift") {
+      this.stopFarm();
       if (this.rift) this.leaveRift(true);
       if (k === "mvp") this.enterMvp(v, true);
       else this.enterRift(clamp(Math.round(+v) || 1, 1, 50));
@@ -19725,6 +20057,10 @@ Object.assign(Game.prototype, {
       if (this.p) this.p.inv = Math.max(this.p.inv, 4);
     }
     this.sig.card.set(q);
+    if (q && this.farm)
+      setTimeout(() => {
+        if (this.farm && this.sig.card.v === q) this.closeCard();
+      }, 4000);
   },
   closeCard() {
     if (this.sig.card.v) {
@@ -19835,6 +20171,7 @@ Object.assign(Game.prototype, {
     }
     if (
       !c.auto ||
+      this.farm ||
       this.path ||
       p.buf ||
       p.gcd > 0 ||
@@ -19887,6 +20224,7 @@ Object.assign(Game.prototype, {
     };
     if (this.p.state === "dead" || this.sig.dead.v) return no("You can't do that right now");
     if (this.world.kind !== "reach") return no("Leave the rift first");
+    this.stopFarm();
     this.stopPath();
     this.path = { key, id: q.id, have: this.questHave(key), pts: [], i: 0, goal: null, at: 0, stuck: 0, x: this.p.x, y: this.p.y, t: 0 };
     if (!this.replan()) {
@@ -20063,7 +20401,7 @@ Object.assign(Game.prototype, {
   /* What the legs should do this step. Any movement by the player ends it at once. */
   pathVec(raw) {
     const P = this.path;
-    if (!P) return raw;
+    if (!P) return this.farm ? this.farmVec(raw) : raw;
     const p = this.p;
     if (hyp(raw.x, raw.y) > 0.1) {
       this.stopPath();
@@ -23971,6 +24309,7 @@ const CSS = `
 .g-gmr{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.g-num{display:block;flex:1 1 96px;min-width:0;margin:0!important}.g-num span{display:block;font-size:13.5px;margin-bottom:2px;font-weight:700}.g-num .g-in{width:100%}.g-gmr .g-btn{min-height:40px}
 .g-cat{max-height:210px;border:1px solid var(--ln);border-radius:7px;background:#fffaf0}.g-cat button{display:block;width:100%;text-align:left;padding:7px 11px;border-bottom:1px solid rgba(150,104,50,.18);touch-action:pan-y}.g-cat button.on{background:#fbe0a2}.g-cat small{display:block;color:var(--mut);font-size:13px}
 @media(max-height:520px){.touch .g-rate{display:none}}
+.g-job.farm{background:linear-gradient(#ffe39a,#e8b04e)!important;color:#40260f!important;border-color:#fff0c4!important;box-shadow:0 0 10px rgba(255,214,120,.95)}
 `;
 
 /* ---- small shared pieces ---- */
@@ -24368,13 +24707,20 @@ function UnitFrame({ g }) {
           <span>{fmt(c.gold)} Zeny</span>
         </div>
         <button
-          className={"g-job" + (g.gm.ok ? " gm" : nextJob(c) ? " on" : "")}
+          className={"g-job" + (g.farm ? " farm" : g.gm.ok ? " gm" : nextJob(c) ? " on" : "")}
+          aria-label={g.farm ? "Stop auto farm" : undefined}
           onClick={() => {
+            if (g.farm) {
+              g.stopFarm();
+              return;
+            }
             if (g.gm.ok) g.setTab = "gm";
             g.modal(g.gm.ok ? "settings" : "char");
           }}
         >
-          {g.gm.ok ? (
+          {g.farm ? (
+            `Farming: ${g.farm.kills} kills. Stop`
+          ) : g.gm.ok ? (
             "LIVE GM ACTIVE"
           ) : (
             <>
@@ -26155,6 +26501,74 @@ function GmWorld({ g }) {
     </section>
   );
 }
+function GmFarm({ g }) {
+  const F = g.farm,
+    [o, setO] = useState(() => ({ ...FARM_DEFAULT, zone: "woods", ...(F || g.farmOpt) })),
+    set = (k) => (v) => {
+      const n = { ...o, [k]: v };
+      if (k === "zone") n.what = n.what === "elite" ? "elite" : "any";
+      setO(n);
+      g.farmOpt = n;
+      if (g.farm && k !== "zone" && k !== "what") g.farm[k] = v;
+    };
+  return (
+    <section id="gm-farm">
+      <h3 className="g-h">Auto farm</h3>
+      <div className="g-set">
+        <p className="g-mut">
+          Your hero hunts by itself in the open world. Move by hand at any time and it carries on after you let go. It pauses while a window
+          is open and only runs while this page is on screen.
+        </p>
+        <div className="g-gmr">
+          <Pick
+            id="gm-f-zone"
+            label="Where"
+            v={o.zone}
+            set={set("zone")}
+            opts={ZONE_KEYS.map((z) => [z, `${ZONES[z].name}, Lv. ${ZONES[z].min}-${ZONES[z].max}`])}
+          />
+          <Pick
+            id="gm-f-what"
+            label="Hunt"
+            v={o.what}
+            set={set("what")}
+            opts={[["any", "Any monster"], ["elite", "Elites only"], ...[...new Set(ZONE_MOBS[o.zone])].map((k) => [k, ENEMIES[k].name])]}
+          />
+        </div>
+        <Toggle id="gm-f-skills" on={o.skills} set={set("skills")} label="Use skills" sub="Off: basic attacks only" />
+        <Toggle id="gm-f-loot" on={o.loot} set={set("loot")} label="Pick up loot" sub="Walks to drops nearby" />
+        <Toggle id="gm-f-pots" on={o.pots} set={set("pots")} label="Drink potions" sub="Uses the potions in your bag" />
+        <Toggle
+          id="gm-f-tidy"
+          on={o.tidy}
+          set={set("tidy")}
+          label="Salvage junk when the bag fills"
+          sub="Common and uncommon gear that is no better than yours. Never refined, broken or carded gear"
+        />
+        <Toggle id="gm-f-boss" on={o.boss} set={set("boss")} label="Fight MVPs too" sub="Off: walks past them" />
+        <div className="g-btns">
+          <button
+            className={"g-btn " + (F ? "bad" : "pri")}
+            onClick={() => {
+              if (F && F.zone === o.zone && F.what === o.what) g.stopFarm();
+              else {
+                g.farmOpt = o;
+                g.setFarm(o);
+              }
+            }}
+          >
+            {!F ? "Start auto farm" : F.zone === o.zone && F.what === o.what ? "Stop auto farm" : "Switch to this"}
+          </button>
+          {F && (
+            <span className="g-mut" style={{ alignSelf: "center" }}>
+              {F.kills} kills so far
+            </span>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
 function GmTab({ g }) {
   useSignal(g.sig.setVer);
   useSignal(g.sig.ver);
@@ -26231,6 +26645,7 @@ function GmTab({ g }) {
       ) : (
         <>
           <GmHero key={c.cls} g={g} />
+          <GmFarm g={g} />
           <GmRates g={g} />
           <GmItems g={g} />
           <GmWorld g={g} />

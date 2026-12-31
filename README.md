@@ -18,6 +18,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `test/settings.js` | Checks that Settings and every other window fit and scroll on iPhone screen sizes. Needs the same helper files. |
 | `test/patch3g.js` | Checks the email save link, broken gear and repair, auto-attack, walking to quests and the live GM tools. Needs the same helper files. |
 | `test/cloudtab.js` | Checks that players never see the project settings. Needs the same helper files. |
+| `test/farm.js` | Checks the GM-only auto farm. Needs the same helper files. |
 
 ## How multiplayer works
 
