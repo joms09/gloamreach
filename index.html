@@ -3071,6 +3071,8 @@ class Sound {
         s.stop(t + (o.a || 0.004) + o.d + 0.03);
     }
     play(name, pan = 0, vol = 1) {
+        if (document.hidden)
+            return;
         if (!this.ctx || this.ctx.state !== "running" || this.set.master <= 0 || this.set.sfx <= 0)
             return;
         const now = this.ctx.currentTime, gap = { hit: 0.045, swing: 0.06, bolt: 0.05, knives: 0.05, gold: 0.05, die: 0.05, telegraph: 0.12 }[name] || 0.03;
@@ -11368,7 +11370,6 @@ const DEFAULT_SETTINGS = {
     zoom: 100,
     numbers: true,
     autoScale: true,
-    pauseMenus: true,
     online: true,
 };
 const QUALITY = {
@@ -11567,8 +11568,6 @@ class Game {
             m = null;
         if (m && this.sig.dead.v && m !== "settings")
             return;
-        if (m)
-            this.stopPath();
         this.snd.play(m ? "open" : "click");
         this.sig.modal.set(m);
         this.input.release();
@@ -12008,7 +12007,11 @@ class Game {
         const raw = I.moveVec(), mv = this.pathVec(raw);
         if (p.autoT > 0)
             p.autoT -= dt;
-        const A = p.autoT > 0 ? { a: p.autoA } : this.path || (this.farm && this.farm.hold <= this.time) ? null : I.aimVec(p);
+        const A = p.autoT > 0
+            ? { a: p.autoA }
+            : this.path || (this.farm && this.farm.hold <= this.time) || this.sig.modal.v || this.sig.card.v
+                ? null
+                : I.aimVec(p);
         if (A)
             p.aim = A.a;
         else if (hyp(mv.x, mv.y) > 0.1 && p.atk < 0)
@@ -12116,8 +12119,14 @@ class Game {
             }
         }
         /* input */
-        if (this.sig.modal.v || this.input.locked())
+        /* Behind a window the hero keeps fighting on auto, but takes no input. */
+        if (this.input.locked())
             return;
+        if (this.sig.modal.v || this.sig.card.v) {
+            p.buf = null;
+            this.autoStep(raw);
+            return;
+        }
         const want = I.pollCast();
         if (want)
             p.buf = { ...want, t: 0.22 };
@@ -18882,13 +18891,14 @@ Object.assign(Game.prototype, {
     },
     /* Travels by goddess statue if that one is awake. Otherwise the hero walks there. */
     farmGo() {
-        const F = this.farm, z = F.zone;
+        const F = this.farm, z = F.zone, open = this.sig.modal.v;
         if (this.world.zoneAt(this.p.x, this.p.y) === z)
             return;
         if (this.gm.ok)
             this.gmGo("way:" + z);
         else if (this.c.way && this.c.way[z] && this.combat <= 0)
             this.travel(z);
+        this.sig.modal.set(open);
         F.goal = null;
         F.pts = [];
     },
@@ -19011,7 +19021,7 @@ Object.assign(Game.prototype, {
             F.pts = [];
             return raw;
         }
-        if (F.hold > T || this.sig.modal.v || this.input.locked() || this.sig.card.v || this.gathering || p.state !== "idle")
+        if (F.hold > T || this.input.locked() || this.gathering || p.state !== "idle")
             return stay;
         F.t += STEP;
         if (F.pots && this.combat > 0) {
@@ -20164,7 +20174,7 @@ Object.assign(Game.prototype, {
             this.stopPath();
             return raw;
         }
-        if (this.sig.modal.v || p.state === "dead" || this.world.kind !== "reach" || this.gathering) {
+        if (p.state === "dead" || this.world.kind !== "reach" || this.gathering) {
             this.stopPath();
             return raw;
         }
@@ -20322,33 +20332,18 @@ class View {
         }));
         this.loop = (t) => this.frame(t);
         this.raf = requestAnimationFrame(this.loop);
+        this.alive = performance.now();
+        this.startTicks();
     }
     unmount() {
         cancelAnimationFrame(this.raf);
+        this.stopTicks();
         window.removeEventListener("resize", this.onRes);
         window.removeEventListener("orientationchange", this.onRes);
         if (this.ro)
             this.ro.disconnect();
         document.removeEventListener("visibilitychange", this.onVis);
         window.removeEventListener("pagehide", this.onHide);
-    }
-    visibility() {
-        const g = this.g;
-        if (document.hidden) {
-            if (g.c)
-                g.persist();
-            g.saves.flush();
-            g.snd.pause(true);
-            g.input.release();
-            g.net.sleep();
-        }
-        else {
-            g.snd.pause(false);
-            this.last = 0;
-            this.nextAt = 0;
-            g.net.resume();
-            g.saves.resume();
-        }
     }
     applyQuality() {
         const g = this.g, q = (this.Q = QUALITY[g.set.quality]);
@@ -20418,8 +20413,11 @@ class View {
     /* ---- frame pacing: render rate is capped here, simulation always steps at 60 Hz ---- */
     frame(now) {
         this.raf = requestAnimationFrame(this.loop);
+        if (document.hidden)
+            return;
         const g = this.g, gap = now - this.lastRaf;
         this.lastRaf = now;
+        this.alive = performance.now();
         if (gap > 3 && gap < 70) {
             this.hz = lerp(this.hz, 1000 / gap, 0.06);
             this.hzMax = Math.max(this.hzMax * 0.99995, this.hz);
@@ -20509,40 +20507,37 @@ class View {
             this.loading();
             return;
         }
-        const pause = ((g.sig.modal.v && g.set.pauseMenus && !g.rift) || g.sig.card.v) && !g.net.peers.size;
         if (g.net.mp)
             g.slow = 0;
-        if (!pause) {
-            if (g.hitStop > 0)
-                g.hitStop -= dt;
-            else {
-                let s = dt;
-                if (g.slow > 0) {
-                    g.slow -= dt;
-                    s *= g.slowK;
-                }
-                g.acc = Math.min(g.acc + s, STEP * 6);
-                let n = 0;
-                while (g.acc >= STEP && n < 6) {
-                    g.step(STEP);
-                    g.acc -= STEP;
-                    n++;
-                    if (!g.p)
-                        return;
-                }
-                g.fx.update(s);
-                for (const v of this.ghosts)
-                    v.t += s;
-                this.ghosts = this.ghosts.filter((v) => {
-                    if (v.t < v.dur)
-                        return true;
-                    this.gpool.push(v.c);
-                    return false;
-                });
-                for (const h of g.chests)
-                    h.t += s;
-                this.ambient(s);
+        if (g.hitStop > 0)
+            g.hitStop -= dt;
+        else {
+            let s = dt;
+            if (g.slow > 0) {
+                g.slow -= dt;
+                s *= g.slowK;
             }
+            g.acc = Math.min(g.acc + s, STEP * 6);
+            let n = 0;
+            while (g.acc >= STEP && n < 6) {
+                g.step(STEP);
+                g.acc -= STEP;
+                n++;
+                if (!g.p)
+                    return;
+            }
+            g.fx.update(s);
+            for (const v of this.ghosts)
+                v.t += s;
+            this.ghosts = this.ghosts.filter((v) => {
+                if (v.t < v.dur)
+                    return true;
+                this.gpool.push(v.c);
+                return false;
+            });
+            for (const h of g.chests)
+                h.t += s;
+            this.ambient(s);
         }
         if (!g.p)
             return;
@@ -22429,7 +22424,7 @@ class View {
         }
         if (g.tick % 20 === 0 || !this.qs)
             this.qs = g.questSpot();
-        if (g.path && !g.sig.modal.v)
+        if (g.path)
             this.drawPath(c, px, py);
         const q = this.qs;
         if (!q || g.sig.modal.v || g.p.state === "dead" || g.rift) {
@@ -23003,6 +22998,124 @@ Object.assign(View.prototype, {
         poly(c, [s.x - 12, y - 14, s.x + 12, y - 14, s.x, y + 6]);
         c.stroke();
         c.fill();
+    },
+});
+/* ---- Keeping the world going ----
+   Browsers stop drawing frames for a page nobody can see. A small worker keeps ticking, and those ticks run the same fixed
+   60 Hz steps without drawing. Phones freeze the whole page after a few seconds in another app; nothing can run then, so on the
+   way back the game carries on from where it was instead of jumping ahead. */
+const BG_MS = 100, BG_MAX = 1, BG_FROZEN = 4000;
+Object.assign(View.prototype, {
+    startTicks() {
+        const f = () => this.bgTick();
+        try {
+            const u = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${BG_MS})`], { type: "text/javascript" }));
+            this.wk = new Worker(u);
+            URL.revokeObjectURL(u);
+            this.wk.onmessage = f;
+            this.wk.onerror = () => {
+                this.stopTicks();
+                this.bgT = setInterval(f, 250);
+            };
+        }
+        catch (e) {
+            this.bgT = setInterval(f, 250);
+        }
+    },
+    stopTicks() {
+        if (this.wk)
+            this.wk.terminate();
+        this.wk = null;
+        clearInterval(this.bgT);
+    },
+    bgTick() {
+        const g = this.g, now = performance.now(), gap = now - this.alive;
+        if (gap < (document.hidden ? 60 : 1500))
+            return;
+        this.alive = now;
+        if (g.sig.screen.v !== "game" || !g.p || !g.world)
+            return;
+        try {
+            if (g.sig.load.v !== null) {
+                this.loading();
+                return;
+            }
+            if (gap > BG_FROZEN)
+                this.rejoin();
+            g.hitStop = g.slow = 0;
+            g.acc = Math.min(g.acc + Math.min(gap / 1000, BG_MAX), BG_MAX);
+            while (g.acc >= STEP) {
+                g.step(STEP);
+                g.acc -= STEP;
+                if (!g.p)
+                    return;
+                if (performance.now() - now > 250) {
+                    g.acc = 0;
+                    break;
+                }
+            }
+            g.fx.update(Math.min(gap / 1000, 0.1));
+            this.ghosts.length = 0;
+            g.net.frame(now);
+            this.last = 0;
+            this.beat(now);
+        }
+        catch (e) {
+            if (!this.err) {
+                this.err = true;
+                console.error("background error", e);
+            }
+        }
+    },
+    /* Timers in hidden tabs can slow to one a minute, which is too slow for Realtime's heartbeat. */
+    beat(now) {
+        const c = this.g.net.ch;
+        if (!c || !c.live || !c.ws || c.ws.readyState !== 1 || now - (this.beatAt || 0) < 25000)
+            return;
+        this.beatAt = now;
+        try {
+            c.ws.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: "hb" }));
+        }
+        catch (e) {
+            /* reconnects by itself */
+        }
+    },
+    /* After a real freeze: let go of shared enemies someone else has been running, and take the current state from them. */
+    rejoin() {
+        const N = this.g.net;
+        if (N.on && this.g.p) {
+            if (!N.asleep)
+                N.sleep();
+            N.resume();
+        }
+    },
+    visibility() {
+        const g = this.g, now = performance.now();
+        if (document.hidden) {
+            if (g.c)
+                g.persist();
+            g.saves.flush();
+            g.snd.pause(true);
+            g.input.release();
+            this.alive = now;
+            if (IS_APPLE_TOUCH && g.net.on && g.p) {
+                g.net.handAll();
+                g.net.flush(false);
+            }
+            return;
+        }
+        if (now - this.alive > BG_FROZEN)
+            this.rejoin();
+        else
+            g.net.resume();
+        this.alive = now;
+        this.last = 0;
+        this.nextAt = 0;
+        this.asT = 0;
+        this.stale = true;
+        this.snap();
+        g.snd.pause(false);
+        g.saves.resume();
     },
 });
 const mistSpr = (col) => Art.get("mist" + col, () => {
@@ -24787,7 +24900,7 @@ function FarmModal({ g }) {
     };
     return (React.createElement(Win, { g: g, title: "Auto farm", w: 600 },
         React.createElement("div", { className: "g-set", id: "farm" },
-            React.createElement("p", { className: "g-mut" }, "Your hero hunts by itself in the open world. Move by hand at any time and it carries on after you let go. It pauses while a window is open and only runs while this page is on screen."),
+            React.createElement("p", { className: "g-mut" }, "Your hero hunts by itself in the open world. Move by hand at any time and it carries on after you let go. It keeps going while windows are open or the game is in a background tab. Phones freeze it a few seconds after you switch to another app."),
             React.createElement("div", { className: "g-gmr" },
                 React.createElement(Pick, { id: "farm-zone", label: "Where", v: o.zone, set: set("zone"), opts: ZONE_KEYS.map((z) => [z, `${ZONES[z].name}, Lv. ${ZONES[z].min}-${ZONES[z].max}`]) }),
                 React.createElement(Pick, { id: "farm-what", label: "Hunt", v: o.what, set: set("what"), opts: [["any", "Any monster"], ["elite", "Elites only"], ...[...new Set(ZONE_MOBS[o.zone])].map((k) => [k, ENEMIES[k].name])] })),
@@ -26208,7 +26321,6 @@ function SettingsModal({ g }) {
         tab === "controls" && (React.createElement("div", { className: "g-set" },
             React.createElement(Toggle, { id: "t-touch", on: s.forceTouch, set: S("forceTouch"), label: "Force touch controls", sub: "Otherwise the game switches by itself when you touch the screen or use a mouse" }),
             !g.net.sandboxed && React.createElement(Toggle, { id: "t-mp", on: s.online, set: S("online"), label: "Multiplayer shard", sub: "Turn off to play solo" }),
-            React.createElement(Toggle, { id: "t-pause", on: s.pauseMenus, set: S("pauseMenus"), label: "Pause while menus are open", sub: "Never in rifts or with other players online" }),
             React.createElement("div", { className: "g-stats" }, [
                 ["Move", "WASD or arrows"],
                 ["Aim", "Mouse"],

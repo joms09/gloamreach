@@ -19,6 +19,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `test/patch3g.js` | Checks the email save link, broken gear and repair, auto-attack, walking to quests and the live GM tools. Needs the same helper files. |
 | `test/cloudtab.js` | Checks that players never see the project settings. Needs the same helper files. |
 | `test/farm.js` | Checks the auto farm that every player can use. Needs the same helper files. |
+| `test/live.js` | Checks that the game never pauses for windows, hidden tabs or lost focus. Needs the same helper files. |
 
 ## How multiplayer works
 
