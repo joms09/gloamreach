@@ -21,6 +21,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `test/live.js` | Checks that the game never pauses for windows, hidden tabs or lost focus. Needs the same helper files. |
 | `test/gear.js` | Checks refine transfer, salvage by rarity, item locks, phone layout and reloads. Needs the same helper files. |
 | `test/party.js` | Checks parties, Lv 60, job requirements and trials, every job skill, job news, old saves and reloads. Needs the same helper files. |
+| `test/share.js` | Checks Auto-Transfer Refine, party EXP and drop modes, party chat and that reconnects repeat nothing. Needs the same helper files. |
 
 ## How multiplayer works
 

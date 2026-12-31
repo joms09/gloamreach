@@ -2113,7 +2113,7 @@ function newCharacter(cls, name) {
     jq: {},
     adv: {},
     party: null,
-    pref: { invites: true, hud: true },
+    pref: { invites: true, hud: true, autoRef: false },
     xp: 0,
     asc: 0,
     gold: 50,
@@ -2208,7 +2208,7 @@ function repairCharacter(c) {
   out.adv = {};
   for (const k of [1, 2, 3]) if (+obj(c.adv)[k] > 0) out.adv[k] = +c.adv[k];
   out.party = fixParty(c.party);
-  out.pref = { invites: obj(c.pref).invites !== false, hud: obj(c.pref).hud !== false };
+  out.pref = { invites: obj(c.pref).invites !== false, hud: obj(c.pref).hud !== false, autoRef: obj(c.pref).autoRef === true };
   return out;
 }
 const BAG_SIZE = 40;
@@ -12424,6 +12424,7 @@ class Game {
       news: new Signal(null),
       path: new Signal(null),
       pinv: new Signal(null),
+      pchat: new Signal([]),
     };
     this.path = null;
     this.farm = null;
@@ -14201,9 +14202,10 @@ class Game {
     if (this.tal("harvest")) this.heal(this.s.hp * this.tal("harvest") * 0.02);
     if (p.state === "thousand" && this.tal("thousandfold")) this.heal(this.s.hp * 0.05);
     if (p.tempest > 0 && this.tal("endless")) p.tempest = Math.min(12, p.tempest + 0.5);
-    const lvDiff = clamp(1 - (c.level - e.level) * 0.09, 0.15, 1.35);
-    this.gainXp(mobXp(e.level) * (e.boss ? 26 : e.elite ? 5 : e.def.hp > 2 ? 1.9 : 1) * lvDiff);
-    this.drop(e);
+    const lvDiff = clamp(1 - (c.level - e.level) * 0.09, 0.15, 1.35),
+      part = 1 / this.shareKill(e);
+    this.gainXp(part * mobXp(e.level) * (e.boss ? 26 : e.elite ? 5 : e.def.hp > 2 ? 1.9 : 1) * lvDiff);
+    this.drop(e, part);
     this.quest("kill", e.type, e.zone);
     if (e.elite && !e.boss) this.quest("bounty", "elite", e.zone);
     if (e.boss) this.bossDown(e);
@@ -16087,6 +16089,10 @@ Object.assign(Game.prototype, {
   sendChat(text) {
     text = cleanText(text, 120);
     if (!text || !this.c) return;
+    if (/^\/p\s/i.test(text)) {
+      this.partyChat(text.slice(3));
+      return;
+    }
     this.say("global", this.c.name, text, { me: true });
     if (this.p) {
       this.p.say = text;
@@ -16127,7 +16133,8 @@ Object.assign(Game.prototype, {
       v = rnd(40, 130);
     this.items.push({ id: uid(), x, y, z: 12, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rnd(180, 270), t: 0, ph: R() * TAU, ...o });
   },
-  drop(e) {
+  /* part: this hero's share of the kill. shared: a party member's kill under Even Share, which never drops cards. */
+  drop(e, part = 1, shared) {
     const c = this.c,
       L = e.level,
       big = e.boss ? 30 : e.elite ? 6 : 1,
@@ -16138,10 +16145,10 @@ Object.assign(Game.prototype, {
     if (chance(0.72 * rn) || big > 1) {
       const g = Math.round((4 + L * 2.3) * rnd(0.6, 1.4) * big * gm * (big > 1 ? rn : Math.max(1, 0.72 * rn))),
         n = e.boss ? 9 : e.elite ? 4 : 1;
-      for (let i = 0; i < n; i++) this.toss({ kind: "gold", amt: Math.max(1, Math.round(g / n)) }, e.x, e.y);
+      for (let i = 0; i < n; i++) this.toss({ kind: "gold", amt: Math.max(1, Math.round((g * part) / n)) }, e.x, e.y);
     }
     const min = e.boss ? 2 : e.elite ? 1 : 0,
-      n = this.times(e.boss ? (this.rift ? 1 : 4) : e.elite ? 1.45 : e.def.hp > 2 ? 0.27 : 0.15, rn, e.boss ? 24 : 10);
+      n = this.times(e.boss ? (this.rift ? 1 : 4) : e.elite ? 1.45 : e.def.hp > 2 ? 0.27 : 0.15, rn * part, e.boss ? 24 : 10);
     for (let i = 0; i < n; i++)
       this.toss(
         {
@@ -16156,10 +16163,10 @@ Object.assign(Game.prototype, {
         e.x,
         e.y
       );
-    const nm = this.times(big > 1 ? irnd(3, 7) : 0.09, ro, 300);
+    const nm = this.times(big > 1 ? irnd(3, 7) : 0.09, ro * part, 300);
     if (nm) this.toss({ kind: "mat", mat: pick(["ore", "herb", "essence"]), amt: nm }, e.x, e.y);
-    if (chance(0.05 * rn)) this.toss({ kind: "pot", pot: chance(0.7) ? "hp" : "en", amt: 1 }, e.x, e.y);
-    this.cardRoll(e);
+    if (chance(0.05 * rn * part)) this.toss({ kind: "pot", pot: chance(0.7) ? "hp" : "en", amt: 1 }, e.x, e.y);
+    if (!shared) this.cardRoll(e);
   },
   stepItems(dt) {
     const p = this.p,
@@ -16254,6 +16261,8 @@ Object.assign(Game.prototype, {
     }
     this.changed();
     this.persist(it.rar >= 2);
+    this.partyFound(it);
+    this.autoRefine(it.id, true);
   },
 
   /* ===== world upkeep ===== */
@@ -17050,6 +17059,7 @@ Object.assign(Game.prototype, {
     if (old) c.bag.splice(i, 0, old);
     c.gear = { ...c.gear, [it.slot]: it };
     this.act("equip", it.rar >= 2);
+    this.autoRefine(it.id);
   },
   unequip(slot) {
     const c = this.c,
@@ -17242,6 +17252,7 @@ Object.assign(Game.prototype, {
     this.c.bag = [...this.c.bag, it];
     this.toast(it.name, "loot", it);
     this.act("gold", it.rar >= 2);
+    this.autoRefine(it.id, true);
   },
   potPrice(k) {
     return Math.round((k === "hp" ? 18 : 26) * (1 + this.c.level * 0.16));
@@ -19967,9 +19978,9 @@ Object.assign(Game.prototype, {
 });
 {
   const drop = Game.prototype.drop;
-  Game.prototype.drop = function (e) {
-    if (this.farm) this.farm.kills++;
-    return drop.call(this, e);
+  Game.prototype.drop = function (e, part, shared) {
+    if (this.farm && !shared) this.farm.kills++;
+    return drop.call(this, e, part, shared);
   };
 }
 
@@ -20039,7 +20050,7 @@ Object.assign(Game.prototype, {
     this.act("click");
   },
   /* Moves the whole level: the source ends at +0, the target ends at the source's level. Cards stay where they are. */
-  transferRefine(from, to) {
+  transferRefine(from, to, quiet) {
     const a = this.findItem(from),
       b = this.findItem(to);
     if (!a || !b || srcBlock(a) || dstBlock(b, a)) {
@@ -20050,9 +20061,34 @@ Object.assign(Game.prototype, {
     const up = a.up;
     this.replaceItem({ ...a, up: 0 });
     this.replaceItem({ ...b, up });
-    this.toast(`${b.name} is now +${up}`, "quest");
+    if (!quiet) this.toast(`${b.name} is now +${up}`, "quest");
     this.act("forge", true);
     return { up, from: a.name, to: b.name };
+  },
+  /* Opt-in. After equipping, or when something new arrives, the highest refine in the bag moves onto it for the usual fee.
+     Worn gear never gives its level away. New finds only take one if they beat both the giver and what is worn, so a stray drop
+     can't swallow a good refine. */
+  autoRefine(id, found) {
+    const c = this.c,
+      t = this.findItem(id);
+    if (!c.pref || !c.pref.autoRef || !t || t.broken) return null;
+    const worth = (x) => itemValue({ ...x, up: 0 });
+    const d = c.bag
+      .filter((x) => !srcBlock(x) && !dstBlock(t, x) && (!found || (worth(t) > worth(x) && betterThanWorn(c, { ...t, up: x.up }))))
+      .sort((a, b) => b.up - a.up || worth(a) - worth(b))[0];
+    if (!d) return null;
+    const fee = transferFee(d, t);
+    if (c.gold < fee) {
+      if (this.may("autofee", "", 1, 20000))
+        this.toast(`Auto-transfer: +${d.up} onto ${t.name} costs ${fmt(fee)} Zeny. You have ${fmt(c.gold)}.`, "warn");
+      return null;
+    }
+    const r = this.transferRefine(d.id, t.id, true);
+    if (r) {
+      this.toast(`Auto-transfer: ${t.name} is now +${r.up} (${fmt(fee)} Zeny)`, "quest");
+      this.say("system", "", `Auto-transfer: +${r.up} moved from ${d.name} to ${t.name} for ${fmt(fee)} Zeny. ${d.name} is back to +0.`);
+    }
+    return r;
   },
   /* Only takes what was shown and is still allowed when it is confirmed. */
   salvageBatch(ids, o) {
@@ -21092,10 +21128,8 @@ Object.assign(Game.prototype, {
     const m = p && this.net.peers.get(p.id),
       s = p && Object.prototype.hasOwnProperty.call(SKILLS, p.s) ? SKILLS[p.s] : null;
     if (!m || !s || s.stat || s.cls !== m.cls || !this.p || this.world.kind !== "reach" || !this.net.here(m) || this.once("s", p)) return;
-    const now = Date.now();
-    m.skAt = (m.skAt || []).filter((t) => now - t < 5000);
-    if (m.skAt.length >= 6) return;
-    m.skAt.push(now);
+    if (!this.may("skill", m.hero, 6, 5000)) return;
+    m.skAt = Date.now();
     const a = num(p.a, -700, 700) / 100;
     let tx = num(p.x, -9000, 9000),
       ty = num(p.y, -9000, 9000);
@@ -21107,12 +21141,26 @@ Object.assign(Game.prototype, {
   },
   /* True if this exact message was already taken: it can arrive on both connections. */
   once(kind, p) {
-    const k = kind + p.id + ":" + cleanText(p.n, 30),
-      S = this.msgSeen || (this.msgSeen = new Set());
+    const M = this.msgSeen || (this.msgSeen = {}),
+      S = M[kind] || (M[kind] = new Set()),
+      k = p.id + ":" + cleanText(p.n, 30);
     if (S.has(k)) return true;
     S.add(k);
-    if (S.size > 400) S.delete(S.values().next().value);
+    if (S.size > 300) S.delete(S.values().next().value);
     return false;
+  },
+  /* At most n of a kind in ms, per hero. Kept here and not on the player object, which is made anew after every reconnect. */
+  may(kind, who, n, ms) {
+    const M = this.rateLog || (this.rateLog = new Map()),
+      k = kind + ":" + who,
+      now = Date.now(),
+      L = (M.get(k) || []).filter((t) => now - t < ms);
+    if (L.length >= n) return false;
+    L.push(now);
+    M.delete(k);
+    M.set(k, L);
+    if (M.size > 300) M.delete(M.keys().next().value);
+    return true;
   },
 
   /* ===== job levels, skill points, hotbar ===== */
@@ -21248,10 +21296,11 @@ Object.assign(Game.prototype, {
       t = p && p.tier,
       l = p && p.line;
     if (!m || !m.name || ![1, 2, 3].includes(t) || ![0, 1].includes(l) || !cleanText(p.n, 30) || this.once("j", p)) return;
-    const now = Date.now();
-    m.jobAt = (m.jobAt || []).filter((x) => now - x < 60000);
-    if (m.jobAt.length >= 2) return;
-    m.jobAt.push(now);
+    /* The same job from the same hero is news once in ten minutes, whatever the message says. */ if (
+      !this.may("job" + t + l, m.hero, 1, 600000) ||
+      !this.may("jobs", m.hero, 2, 60000)
+    )
+      return;
     const name = JOB_LINES[m.cls][l].names[t];
     this.say("system", "", `${m.name} has advanced to ${name}!`);
     this.toast(`${m.name} has advanced to ${name}!`, "quest");
@@ -21494,6 +21543,13 @@ Net.prototype.message = function (e, p) {
    One leader keeps the member list and sends it out with a rising number; everyone else follows the newest list. Members are known
    by their hero, so a reload or a dropped connection keeps their place. If the leader is gone for a while, the first member still
    here takes over. It travels as its own event on the connections the game already has, and works alone when there is no connection. */
+const PARTY_MODES = [
+    ["ffa", "Free-for-All", "Everyone keeps the full EXP and drops of the enemies they hit"],
+    ["even", "Even Share", "EXP, Zeny and drop chances of each kill are split between members close by"],
+  ],
+  PARTY_NEAR = 1600,
+  PARTY_LOG = 80,
+  KILL_XP = [1, 1.9, 5, 26];
 const PARTY_MAX = 6,
   PARTY_ASK = 45000,
   PARTY_GONE = 40000;
@@ -21523,7 +21579,7 @@ function fixParty(o) {
       .slice(0, PARTY_MAX)
       .map((m) => partyRow(Array.isArray(m) ? m : m && [m.h, m.name, m.cls, m.level, m.job, m.line]))
       .filter((m) => m && !seen.has(m.h) && seen.add(m.h));
-  return id && L.some((m) => m.h === lead) ? { id, lead, v: Math.round(num(o.v, 0, 1e9)), L } : null;
+  return id && L.some((m) => m.h === lead) ? { id, lead, v: Math.round(num(o.v, 0, 1e9)), mode: o.mode === 1 ? 1 : 0, L } : null;
 }
 Object.assign(Game.prototype, {
   myHero() {
@@ -21548,7 +21604,7 @@ Object.assign(Game.prototype, {
     return !!P && !!m && P.L.some((x) => x.h === m.hero);
   },
   partySend(o) {
-    return this.net.on && this.net.peers.size > 0 && this.gmPost("party", { ...o, n: uid() });
+    return this.net.on && this.net.peers.size > 0 && this.gmPost("party", { ...o, e: 1, n: uid() });
   },
   partySet(P) {
     this.c.party = P;
@@ -21556,11 +21612,11 @@ Object.assign(Game.prototype, {
     this.persist(true);
   },
   /* Leader only: numbers the list and sends it. partyBack marks a hero who came back, after a reload or a lost connection, and has not changed the party since. */
-  partyPush(L, lead = this.myHero(), up = 1) {
+  partyPush(L, lead = this.myHero(), up = 1, mode = this.c.party.mode || 0) {
     const P = this.c.party,
-      N = { id: P.id, lead, v: P.v + up, L };
+      N = { id: P.id, lead, v: P.v + up, mode, L };
     this.partyBack = 0;
-    this.partySend({ t: "list", p: N.id, v: N.v, lead, L: partyRows(L) });
+    this.partySend({ t: "list", p: N.id, v: N.v, lead, m: mode, L: partyRows(L) });
     return N;
   },
   partyNo(t) {
@@ -21570,7 +21626,7 @@ Object.assign(Game.prototype, {
   },
   partyCreate() {
     if (!this.c || this.c.party) return false;
-    this.partySet({ id: uid() + Math.floor(R() * 1e6).toString(36), lead: this.myHero(), v: 1, L: [this.myRow()] });
+    this.partySet({ id: uid() + Math.floor(R() * 1e6).toString(36), lead: this.myHero(), v: 1, mode: 0, L: [this.myRow()] });
     this.toast("Party created", "quest");
     this.snd.play("quest");
     return true;
@@ -21730,6 +21786,7 @@ Object.assign(Game.prototype, {
         this.toast("The leader is away. You lead the party now.", "quest");
       }
     } else this.leadGone = 0;
+    if (Date.now() - (this.outAt || 0) > 3000) this.partyFlush();
     /* In the open world health travels with movement. Inside a rift nothing does, so send it now and then. */
     if (this.rift && who && this.tick % 180 < 60) {
       const h = Math.round(clamp(this.p.hp / this.s.hp, 0, 1) * 100),
@@ -21739,6 +21796,144 @@ Object.assign(Game.prototype, {
         this.partySend({ t: "hp", p: P.id, h, d });
       }
     }
+  },
+  /* ===== chat ===== */
+  /* The party's own history. Kept for this session, the newest PARTY_LOG lines. q: rarity of a found item. */
+  partySay(who, text, q, me) {
+    this.sig.pchat.set([...this.sig.pchat.v.slice(1 - PARTY_LOG), { id: uid(), who, text, q, me }]);
+  },
+  partyUnread() {
+    if (this.partyTab) return;
+    this.unread = (this.unread || 0) + 1;
+    this.changed();
+  },
+  partyChat(text) {
+    const t = cleanText(text, 120),
+      P = this.c && this.c.party;
+    if (!t) return false;
+    if (!P) return this.partyNo("You are not in a party");
+    if (!this.may("mysay", "", 5, 5000)) return this.partyNo("Slow down a little");
+    const here = P.L.some((x) => x.h !== this.myHero() && this.partyPeer(x.h));
+    if (here && !this.partySend({ t: "say", p: P.id, x: t }))
+      return this.partyNo("The connection is not ready. That message was not sent.");
+    this.partySay(this.c.name, t, undefined, true);
+    this.say("party", this.c.name, t, { me: true });
+    if (this.p) {
+      this.p.say = t;
+      this.p.sayT = 4.2;
+    }
+    if (!here && this.may("alone", "", 1, 30000)) this.partySay("", "Nobody else from your party is here right now.");
+    return true;
+  },
+  /* Good finds are told to the party, a few at a time. */
+  partyFound(it) {
+    const P = this.c && this.c.party;
+    if (!P || it.rar < 2) return;
+    this.partySay(this.c.name, `found [${it.name}]`, it.rar, true);
+    if (P.L.length > 1) {
+      const D = this.dropOut || (this.dropOut = []);
+      if (D.length < 4) D.push([it.name, it.rar]);
+    }
+  },
+
+  /* ===== EXP and drops ===== */
+  partyMode(k) {
+    const P = this.c && this.c.party;
+    if (!P || !this.leads() || !PARTY_MODES[k] || (P.mode || 0) === k) return false;
+    if (!this.may("mode", "", 3, 6000)) return this.partyNo("Slow down a little");
+    this.partyFlush();
+    this.partySet(this.partyPush(P.L, this.myHero(), 1, k));
+    this.partyModeNews(k, "You");
+    this.snd.play("click");
+    return true;
+  },
+  partyModeNews(k, who) {
+    this.toast(`Party: ${PARTY_MODES[k][1]}`, "quest");
+    this.partySay("", `${who} set the party to ${PARTY_MODES[k][1]}. ${PARTY_MODES[k][2]}.`);
+  },
+  /* Members who split a kill with this hero right now: here, alive, close, and on a version that knows how. */
+  sharers() {
+    const P = this.c.party,
+      p = this.p;
+    return !P || P.mode !== 1 || this.world.kind !== "reach"
+      ? []
+      : P.L.map((x) => (x.h === this.myHero() ? null : this.partyPeer(x.h))).filter(
+          (m) => m && m.shares && this.net.here(m) && m.state !== "dead" && hyp(m.x - p.x, m.y - p.y) < PARTY_NEAR
+        );
+  },
+  /* How many ways a kill is split. The others are told what died, never what to receive: each works out their own part and rolls their own drops. */
+  shareKill(e) {
+    const L = this.sharers();
+    if (!L.length) return 1;
+    const w = L.map((m) => m.id).sort(),
+      key = w.join();
+    if (this.killOut && this.killOut.key !== key) this.partyFlush();
+    const O = this.killOut || (this.killOut = { key, w, K: new Map() }),
+      k = e.boss ? 3 : e.elite ? 2 : e.def.hp > 2 ? 1 : 0,
+      id = e.level + "." + k,
+      r = O.K.get(id) || [e.level, k, 0];
+    r[2]++;
+    O.K.set(id, r);
+    return L.length + 1;
+  },
+  /* Kills and finds go out together, every 3 seconds at most in normal play. */
+  partyFlush() {
+    const P = this.c && this.c.party,
+      O = this.killOut,
+      D = this.dropOut;
+    this.outAt = Date.now();
+    this.killOut = null;
+    this.dropOut = null;
+    if (!P) return;
+    if (O) {
+      const K = [...O.K.values()];
+      for (let i = 0; i < K.length; i += 16) this.partySend({ t: "kill", p: P.id, w: O.w, K: K.slice(i, i + 16) });
+    }
+    if (D && D.length) this.partySend({ t: "drop", p: P.id, D });
+  },
+  takeKills(m, p) {
+    const P = this.c.party,
+      me = this.p,
+      c = this.c,
+      w = Array.isArray(p.w) ? p.w.slice(0, PARTY_MAX - 1) : [];
+    if (
+      P.mode !== 1 ||
+      !w.includes(this.net.id) ||
+      !P.L.some((x) => x.h === m.hero) ||
+      this.world.kind !== "reach" ||
+      me.state === "dead" ||
+      !this.net.here(m) ||
+      hyp(m.x - me.x, m.y - me.y) > PARTY_NEAR + 900 ||
+      !this.may("kills", m.hero, 6, 9000)
+    )
+      return;
+    const n = new Set(w).size + 1;
+    let xp = 0,
+      left = 60;
+    for (const r of (Array.isArray(p.K) ? p.K : []).slice(0, 16)) {
+      if (!Array.isArray(r)) continue;
+      const lv = Math.round(num(r[0], 1, Math.min(MAX_LEVEL + 2, c.level + 15), 1)),
+        k = Math.round(num(r[1], 0, 3)),
+        q = Math.min(left, k === 3 ? 1 : Math.round(num(r[2], 0, 60)));
+      if (q < 1 || (k === 3 && !this.may("bosses", m.hero, 1, 30000))) continue;
+      left -= q;
+      xp += (mobXp(lv) * KILL_XP[k] * clamp(1 - (c.level - lv) * 0.09, 0.15, 1.35) * q) / n;
+      for (let i = 0; i < q; i++)
+        this.drop(
+          {
+            level: lv,
+            boss: k === 3 ? "party" : null,
+            bd: { mvp: true },
+            elite: k === 2,
+            def: { hp: k === 1 ? 3 : 1 },
+            x: me.x + rnd(-40, 40),
+            y: me.y + rnd(-30, 30),
+          },
+          1 / n,
+          true
+        );
+    }
+    if (xp > 0) this.gainXp(xp);
   },
   /* What to show for a member: health from 0 to 1, or a word. */
   partyState(x) {
@@ -21762,9 +21957,8 @@ Object.assign(Game.prototype, {
       c = this.c;
     if (!m || !m.name || !m.hero || !c || !this.p || typeof p.t !== "string" || !cleanText(p.n, 30) || this.once("p", p)) return;
     const now = Date.now();
-    m.ptAt = (m.ptAt || []).filter((t) => now - t < 5000);
-    if (m.ptAt.length >= 14) return;
-    m.ptAt.push(now);
+    if (!this.may("party", m.hero, 16, 5000)) return;
+    if (p.e === 1) m.shares = true;
     if (p.to && p.to !== this.net.id) return;
     const P = c.party,
       id = cleanText(p.p, 24),
@@ -21774,11 +21968,12 @@ Object.assign(Game.prototype, {
     if (!id) return;
     if (p.t === "ask") {
       if (!p.to) return;
-      if (!c.pref.invites || (P && P.L.length > 1) || this.sig.pinv.v || (m.askAt && now - m.askAt < 3000)) {
+      const open = this.sig.pinv.v;
+      if (open && open.p === id && open.from === m.id) return;
+      if (!c.pref.invites || (P && P.L.length > 1) || open || !this.may("ask", m.hero, 1, 3000) || !this.may("asks", m.hero, 4, 60000)) {
         this.partySend({ t: "no", to: m.id, p: id, why: "busy" });
         return;
       }
-      m.askAt = now;
       this.sig.pinv.set({ from: m.id, name: m.name, cls: m.cls, level: m.level, p: id, c: Math.round(num(p.c, 1, PARTY_MAX, 1)), at: now });
       this.say("system", "", `${m.name} invites you to a party.`);
       this.snd.play("quest");
@@ -21814,7 +22009,7 @@ Object.assign(Game.prototype, {
       return;
     }
     if (p.t === "list") {
-      const N = fixParty({ id, lead: p.lead, v: p.v, L: p.L });
+      const N = fixParty({ id, lead: p.lead, v: p.v, mode: p.m, L: p.L });
       if (!N) return;
       const J = this.joining;
       if (J && J.p === id && J.from === m.id && N.L.some((x) => x.h === me)) {
@@ -21823,6 +22018,7 @@ Object.assign(Game.prototype, {
         this.partyWho = "";
         this.toast("You joined the party", "quest");
         this.snd.play("quest");
+        this.partySay("", `You joined. ${PARTY_MODES[N.mode][1]} is on.`);
         return;
       }
       if (!mine) {
@@ -21839,9 +22035,10 @@ Object.assign(Game.prototype, {
         this.snd.play("deny");
         return;
       }
-      if (N.lead !== P.lead)
+      if (N.mode !== P.mode) this.partyModeNews(N.mode, m.name);
+      if (N.lead !== P.lead && this.may("lead", N.lead, 1, 10000))
         this.toast(N.lead === me ? "You lead the party now" : `${N.L.find((x) => x.h === N.lead).name} leads the party now`, "quest");
-      for (const x of N.L) if (!has(x.h) && x.h !== me) this.toast(`${x.name} joined the party`, "info");
+      for (const x of N.L) if (!has(x.h) && x.h !== me && this.may("in", x.h, 1, 10000)) this.toast(`${x.name} joined the party`, "info");
       this.partySet(N);
       return;
     }
@@ -21849,11 +22046,34 @@ Object.assign(Game.prototype, {
     if (p.t === "hi") {
       if (this.leads() || !this.partyPeer(P.lead)) {
         if (num(p.v, 0, 1e9) !== P.v || !has(m.hero))
-          this.partySend({ t: "list", to: m.id, p: P.id, v: P.v, lead: P.lead, L: partyRows(P.L) });
+          this.partySend({ t: "list", to: m.id, p: P.id, v: P.v, lead: P.lead, m: P.mode || 0, L: partyRows(P.L) });
       }
       return;
     }
     if (!has(m.hero)) return;
+    if (p.t === "say") {
+      const t = cleanText(p.x, 120);
+      if (t && this.may("say", m.hero, 6, 6000)) {
+        this.partySay(m.name, t);
+        this.say("party", m.name, t, { real: true });
+        this.partyUnread();
+        m.say = t;
+        m.sayT = 5;
+      }
+      return;
+    }
+    if (p.t === "drop") {
+      for (const r of (Array.isArray(p.D) ? p.D : []).slice(0, 4)) {
+        const t = cleanText(r && r[0], 60),
+          q = Math.round(num(r && r[1], 0, 4));
+        if (t) this.partySay(m.name, `found [${t}]`, q);
+      }
+      return;
+    }
+    if (p.t === "kill") {
+      this.takeKills(m, p);
+      return;
+    }
     if (p.t === "bye" && this.leads()) {
       this.partySet(this.partyPush(P.L.filter((x) => x.h !== m.hero)));
       this.toast(`${m.name} left the party`, "info");
@@ -21889,6 +22109,9 @@ const playerId = (h) =>
     this.joining = null;
     this.asked = new Map();
     this.sig.pinv.set(null);
+    this.sig.pchat.set([]);
+    this.unread = 0;
+    this.killOut = this.dropOut = null;
     start.call(this, cls, name);
     const P = this.c && this.c.party;
     if (P && !P.L.some((x) => x.h === this.myHero())) this.c.party = null;
@@ -21922,6 +22145,39 @@ const playerId = (h) =>
     }
     return sh.call(this, m, p);
   };
+}
+/* A phone that drops off and comes back within two minutes is not news again. */
+{
+  const joined = Game.prototype.mateJoined,
+    left = Game.prototype.mateLeft;
+  Object.assign(Game.prototype, {
+    mateJoined(m) {
+      const S = this.mateLog || (this.mateLog = new Map()),
+        k = m.hero || m.name,
+        q = S.get(k),
+        now = Date.now();
+      if (S.size > 100) S.delete(S.keys().next().value);
+      if (q && now - q.at < 120000) {
+        if (q.left) this.say("system", "", `${m.name} is back.`);
+        S.set(k, { ...q, at: now, left: false });
+        return;
+      }
+      S.set(k, { at: now, left: false });
+      joined.call(this, m);
+    },
+    mateLeft(m) {
+      const S = this.mateLog || (this.mateLog = new Map()),
+        k = m.hero || m.name,
+        q = S.get(k),
+        now = Date.now();
+      if (q && q.leftAt && now - q.leftAt < 120000) {
+        S.set(k, { ...q, at: now, left: false });
+        return;
+      }
+      S.set(k, { at: now, left: true, leftAt: now });
+      left.call(this, m);
+    },
+  });
 }
 
 /* ---- Auto-attack, and walking to a quest by itself ---- */
@@ -26395,6 +26651,12 @@ const CSS = `
 @media(max-width:1180px){.gl:not(.touch) .g-slot{width:44px;height:44px}.gl:not(.touch) .g-slot.sm{width:40px;height:40px}.gl:not(.touch) .g-actions{gap:8px;padding:8px 9px}.gl:not(.touch) .g-slots{gap:4px}}
 @media(max-width:760px){.g-hud .g-party{top:calc(326px + var(--st));width:128px}.g-ban.promo h2{font-size:42px}.g-ban.promo p{font-size:17px}.g-pask{top:calc(150px + var(--st))}}
 @media(max-height:520px){.touch .g-track h3{font-size:15px;line-height:1.1}.touch .g-track p{font-size:13px}.touch .g-track .g-q{padding:2px 6px 3px;margin-top:1px}.touch .g-hud .g-party{left:calc(222px + var(--sl));top:calc(133px + var(--st));width:128px}.g-jb.j0{left:-213px;top:-15px}.g-jb.j1{left:-205px;top:-66px}.g-jb.j2{left:-185px;top:-114px}.g-jb.j3{left:-150px;top:-156px}.g-pask{top:calc(10px + var(--st));padding:9px 14px}.g-ban.promo h2{font-size:38px}}
+/* party chat */
+.g-chat .hd button.on{background:rgba(214,168,92,.85);color:#3f2a1c;font-weight:700}.g-chat .log .me b{color:#ffe08a}.g-chat .log b{color:#a8f0b8}.g-chat .log .sys{color:#ffe27a}
+.touch .g-chat .hd{gap:4px}.touch .g-chat .hd button{padding:5px 8px;white-space:nowrap}
+.g-plog{display:grid;gap:5px;padding:9px 11px;border-radius:8px;background:rgba(66,45,32,.86);color:#f4e8cf;font-size:15px;line-height:1.35}.g-plog>div{overflow-wrap:anywhere}.g-plog b{color:#a8f0b8}.g-plog .me b{color:#ffe08a}.g-plog .sys{color:#ffe27a}.g-plog .g-mut{color:#dccfb8}
+@media(max-width:410px){.touch .g-chat .hd{flex-wrap:wrap}.touch .g-chat .hd button{padding:4px 7px}.touch .g-chat .log{height:62px}}
+@media(max-height:520px){.touch .g-track{max-height:calc(100vh - 246px - var(--st) - var(--sb));overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}}
 `;
 
 /* ---- small shared pieces ---- */
@@ -27021,7 +27283,7 @@ function Tracker({ g }) {
             .filter((x) => !x.k.trial.ok && (x.k.trial.have > 0 || x.k.base.ok || c.level >= x.k.base.need - 3))
         : [];
   return (
-    <div className="g-track">
+    <div className="g-track g-scroll">
       <button className="g-qh" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span>Quests</span>
         <i>{open ? "Hide" : "Show"}</i>
@@ -27462,13 +27724,27 @@ function TouchPad({ g }) {
     </>
   );
 }
-const CH_COL = { global: "#f0e4cc", trade: "#ffc48a", lfg: "#9fd8ff", system: "#ffe27a", loot: "#d9b8ff" },
-  CH_NAME = { global: "", trade: "Trade", lfg: "Looking for group", system: "", loot: "" };
+const CH_COL = { global: "#f0e4cc", trade: "#ffc48a", lfg: "#9fd8ff", system: "#ffe27a", loot: "#d9b8ff", party: "#a8f0b8" },
+  CH_NAME = { global: "", trade: "Trade", lfg: "Looking for group", system: "", loot: "", party: "Party" };
 function Chat({ g, touch }) {
-  const L = useSignal(g.sig.chat),
-    log = useRef(null),
-    inp = useRef(null),
+  const L0 = useSignal(g.sig.chat),
+    PL = useSignal(g.sig.pchat),
+    [tab, setTab] = useState("all"),
     [open, setOpen] = useState(true),
+    pt = tab === "party",
+    L = pt ? PL : L0;
+  useSignal(g.sig.ver);
+  useEffect(() => {
+    if (!pt || !open) return undefined;
+    g.partyTab = (g.partyTab || 0) + 1;
+    g.unread = 0;
+    g.changed();
+    return () => {
+      g.partyTab--;
+    };
+  }, [pt, open, g]);
+  const log = useRef(null),
+    inp = useRef(null),
     [typing, setTyping] = useState(false),
     [v, setV] = useState("");
   useLayoutEffect(() => {
@@ -27488,7 +27764,10 @@ function Chat({ g, touch }) {
     };
   }, [typing, g]);
   const send = () => {
-    if (v.trim()) g.sendChat(v);
+    if (v.trim()) {
+      if (pt) g.partyChat(v);
+      else g.sendChat(v);
+    }
     setV("");
     setTyping(false);
   };
@@ -27496,20 +27775,39 @@ function Chat({ g, touch }) {
     <div className="g-chat">
       <div className="hd">
         <button onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? "Hide chat" : "Chat"}
+          {open ? (touch ? "Hide" : "Hide chat") : "Chat"}
         </button>
+        {open &&
+          [
+            ["all", "All"],
+            ["party", g.unread > 0 && !pt ? `Party ${g.unread > 9 ? "9+" : g.unread}` : "Party"],
+          ].map(([k, t]) => (
+            <button key={k} className={tab === k ? "on" : ""} aria-pressed={tab === k} onClick={() => setTab(k)}>
+              {t}
+            </button>
+          ))}
         {open && <button onClick={() => setTyping(!typing)}>{touch ? "Say" : "Say (Enter)"}</button>}
       </div>
       {open && (
         <div className="log g-scroll" ref={log}>
-          {L.slice(touch ? -9 : -40).map((m) => (
-            <div key={m.id} style={{ color: m.ch === "loot" ? RARITY[m.rar].color : CH_COL[m.ch] }}>
-              {CH_NAME[m.ch] && `[${CH_NAME[m.ch]}] `}
-              {m.who && <b style={{ color: m.me ? "#ffe08a" : m.real ? "#5fe6f5" : "#9fd0ff" }}>{m.who}</b>}
-              {m.who && (m.ch === "loot" ? " " : ": ")}
-              {m.text}
-            </div>
-          ))}
+          {pt ? (
+            PL.length ? (
+              PL.slice(touch ? -9 : -40).map((m) => <PartyLine key={m.id} m={m} />)
+            ) : (
+              <div style={{ color: "#a8f0b8" }}>
+                {g.c && g.c.party ? "Party chat. Good finds show here too." : "You are not in a party."}
+              </div>
+            )
+          ) : (
+            L.slice(touch ? -9 : -40).map((m) => (
+              <div key={m.id} style={{ color: m.ch === "loot" ? RARITY[m.rar].color : CH_COL[m.ch] }}>
+                {CH_NAME[m.ch] && `[${CH_NAME[m.ch]}] `}
+                {m.who && <b style={{ color: m.me ? "#ffe08a" : m.real ? "#5fe6f5" : "#9fd0ff" }}>{m.who}</b>}
+                {m.who && (m.ch === "loot" ? " " : ": ")}
+                {m.text}
+              </div>
+            ))
+          )}
         </div>
       )}
       {typing && (
@@ -27520,8 +27818,8 @@ function Chat({ g, touch }) {
             className="g-in"
             value={v}
             maxLength={120}
-            placeholder="Say something"
-            aria-label="Chat message"
+            placeholder={pt ? "Message your party" : "Say something"}
+            aria-label={pt ? "Party message" : "Chat message"}
             autoComplete="off"
             onChange={(e) => setV(e.target.value)}
             onKeyDown={(e) => {
@@ -28344,6 +28642,18 @@ function TransferPanel({ g }) {
       <p className="g-mut">
         Moves the whole refine level from one item to another of the same kind. It always works, and the first item goes back to +0.
       </p>
+      <Toggle
+        id="auto-ref"
+        on={!!c.pref.autoRef}
+        set={(v) => {
+          c.pref = { ...c.pref, autoRef: v };
+          g.snd.play("click");
+          g.changed();
+          g.persist(true);
+        }}
+        label="Auto-Transfer Refine"
+        sub="When you equip an item, the highest refine in your bag moves onto it by itself, for the fee. New finds get it only if they beat what you wear. Locked, broken and worn gear never gives its level."
+      />
       {done && (
         <div className="g-note ok" role="status">
           {done}
@@ -29361,6 +29671,7 @@ const PartyTabs = ({ g, on }) => (
   <div className="g-tabs" role="tablist">
     {[
       ["party", "Party"],
+      ["pchat", g.unread > 0 && on !== "pchat" ? `Chat (${g.unread})` : "Chat"],
       ["players", "Players online"],
     ].map(([k, t]) => (
       <button
@@ -29494,6 +29805,22 @@ function PartyModal({ g }) {
                 );
               })}
             </div>
+            <div id="party-mode">
+              <div className="l">EXP and drops</div>
+              {lead ? (
+                <Seg label="EXP and drops" v={P.mode || 0} set={(v) => g.partyMode(v)} opts={PARTY_MODES.map((x, i) => [i, x[1]])} />
+              ) : (
+                <p>
+                  <b>{PARTY_MODES[P.mode || 0][1]}</b>, set by the leader
+                </p>
+              )}
+              <p className="g-mut" style={{ marginTop: 5 }}>
+                {PARTY_MODES[P.mode || 0][2]}.{" "}
+                {P.mode === 1
+                  ? `Splitting with ${g.p ? g.sharers().length : 0} now. Cards, trials and quests stay with whoever fought.`
+                  : "Loot is separate for each player."}
+              </p>
+            </div>
             <div className="g-btns">
               <button id="party-leave" className={"g-btn" + (ask === "leave" ? " bad" : "")} onClick={sure("leave", () => g.partyLeave())}>
                 {ask === "leave" ? "Leave the party?" : "Leave party"}
@@ -29578,6 +29905,65 @@ function PartyModal({ g }) {
           label="Show party on screen"
           sub="Names, levels and health"
         />
+      </div>
+    </Win>
+  );
+}
+/* One line of party chat. React writes it as plain text, so nothing in a message can become part of the page. */
+const PartyLine = ({ m }) => (
+  <div className={m.who ? (m.me ? "me" : "") : "sys"}>
+    {m.who && <b>{m.who}</b>}
+    {m.who && (m.q === undefined ? ": " : " ")}
+    <span style={m.q === undefined ? null : { color: RARITY[m.q].color }}>{m.text}</span>
+  </div>
+);
+function PartyChatModal({ g }) {
+  const L = useSignal(g.sig.pchat),
+    [v, setV] = useState(""),
+    P = g.c.party,
+    send = () => {
+      if (v.trim() && g.partyChat(v)) setV("");
+    };
+  useEffect(() => {
+    g.partyTab = (g.partyTab || 0) + 1;
+    g.unread = 0;
+    return () => {
+      g.partyTab--;
+    };
+  }, [g]);
+  return (
+    <Win g={g} title="Party" w={600} tabs={<PartyTabs g={g} on="pchat" />}>
+      <div className="g-set">
+        {P ? (
+          <div className="g-row" style={{ gap: 8 }}>
+            <input
+              id="pchat-in"
+              className="g-in"
+              style={{ flex: 1, minWidth: 0 }}
+              value={v}
+              maxLength={120}
+              placeholder="Message your party"
+              aria-label="Message your party"
+              autoComplete="off"
+              onChange={(e) => setV(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") send();
+              }}
+            />
+            <button id="pchat-go" className="g-btn pri" disabled={!v.trim()} onClick={send}>
+              Send
+            </button>
+          </div>
+        ) : (
+          <p className="g-note">You are not in a party. Create or join one to chat here.</p>
+        )}
+        <div className="g-plog" id="pchat-log" role="log">
+          {L.length ? (
+            [...L].reverse().map((m) => <PartyLine key={m.id} m={m} />)
+          ) : (
+            <p className="g-mut">Nothing yet. Newest messages show first, with good finds from the party.</p>
+          )}
+        </div>
       </div>
     </Win>
   );
@@ -30348,7 +30734,8 @@ function PlayersModal({ g }) {
         )}
         {s.mode === "live" && L.length > 0 && (
           <p className="g-share">
-            <b>Even Share</b> Everyone who hits an enemy earns its full XP. Loot is separate for each player.
+            <b>Shared fights</b> Everyone who hits an enemy earns its full XP, and loot is separate for each player. A party can switch to
+            Even Share.
           </p>
         )}
         {s.mode === "live" && !s.relay && DEFAULT_RELAY_URL && (
@@ -31514,6 +31901,7 @@ const MODALS = {
   salvage: SalvageModal,
   skills: SkillsModal,
   party: PartyModal,
+  pchat: PartyChatModal,
 };
 function Modals({ g, setTip }) {
   const m = useSignal(g.sig.modal),
