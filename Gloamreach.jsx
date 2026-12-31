@@ -16543,7 +16543,7 @@ class Input {
       np
     );
     /* Safari: stop page bounce, pinch zoom, double-tap zoom and the edge swipe-back. */
-    const inScroll = (t) => t && t.closest && t.closest(".g-scroll, input, textarea");
+    const inScroll = (t) => t && t.closest && t.closest(".g-scroll, .g-tabs, input, textarea");
     on(
       document,
       "touchmove",
@@ -22648,13 +22648,13 @@ const CSS = `
 .g-chat .hd button{font-size:13px;color:var(--mut);padding:3px 9px;border-radius:4px;background:rgba(64,43,30,.6);border:1px solid rgba(214,168,92,.16)}
 .g-chat .in{display:flex;gap:6px;margin-top:5px}.g-chat .in .g-in{height:34px}
 /* modal */
-.g-mod{position:absolute;inset:0;display:grid;place-items:center;padding:calc(12px + var(--st)) calc(12px + var(--sr)) calc(12px + var(--sb)) calc(12px + var(--sl));background:rgba(66,44,36,.5);z-index:20}
-.g-win{width:min(var(--w,860px),100%);max-height:100%;display:flex;flex-direction:column;animation:gwin .16s both}
+.g-mod{position:absolute;inset:0;display:grid;grid-template-rows:minmax(0,1fr);place-items:center;padding:calc(12px + var(--st)) calc(12px + var(--sr)) calc(12px + var(--sb)) calc(12px + var(--sl));background:rgba(66,44,36,.5);z-index:20}
+.g-win{width:min(var(--w,860px),100%);max-height:calc(100vh - var(--st) - var(--sb) - 24px);max-height:calc(100dvh - var(--st) - var(--sb) - 24px);display:flex;flex-direction:column;overflow:hidden;animation:gwin .16s both}
 @keyframes gwin{from{opacity:0;transform:scale(.975)}}
-.g-win>header{display:flex;align-items:center;gap:12px;padding:11px 12px 9px 18px;border-bottom:1px solid var(--ln)}
+.g-win>header{flex:none;display:flex;align-items:center;gap:12px;padding:11px 12px 9px 18px;border-bottom:1px solid var(--ln)}
 .g-win>header h2{font-size:30px;color:#ffe6bd;flex:1}
 .g-win>header .x{width:40px;height:40px;border-radius:6px;font-size:22px;color:#e8d3a2;border:1px solid var(--ln)}
-.g-body{padding:14px 18px 18px;overflow-x:hidden}
+.g-body{flex:1 1 auto;min-height:0;padding:14px 18px calc(20px + var(--sb));overflow-x:hidden}
 .g-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .g-h{font-size:21px!important;color:#ffd98a;margin-bottom:7px!important}
 .g-mut{color:var(--mut);font-size:14.5px}
@@ -22688,7 +22688,7 @@ const CSS = `
 .g-tabs{display:flex;gap:6px;overflow-x:auto;padding:10px 18px 0;scrollbar-width:none;touch-action:pan-x;flex:none}.g-tabs::-webkit-scrollbar{display:none}.g-tabs button{flex:none;padding:8px 14px;border-radius:5px 5px 0 0;border:1px solid transparent;border-bottom:0;color:var(--mut);font-weight:700}.g-tabs button.on{color:#ffe6b8;background:rgba(214,168,92,.13);border-color:var(--ln)}
 .g-set{display:grid;gap:15px}.g-set label,.g-set .l{display:block;font-weight:700;margin-bottom:5px}.g-set .l small{font-weight:500;color:var(--mut);font-size:14px;margin-left:6px}
 .g-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid var(--gold2);border-radius:6px;overflow:hidden}.g-seg button{min-height:42px;padding:3px 5px;font-weight:700;border-left:1px solid rgba(214,168,92,.2);line-height:1.1}.g-seg button:first-child{border-left:0}.g-seg button.on{background:linear-gradient(#d9ab58,#9c6a28);color:#1f1209}.g-seg small{display:block;font-weight:500;font-size:12.5px;opacity:.82}
-.g-rng{display:flex;gap:12px;align-items:center}.g-rng input{flex:1;height:30px;accent-color:#d9b56d;touch-action:none}.g-rng output{width:52px;text-align:right;font-weight:700;font-variant-numeric:lining-nums tabular-nums}
+.g-rng{display:flex;gap:12px;align-items:center}.g-rng input{flex:1;height:30px;accent-color:#d9b56d;touch-action:pan-y}.g-rng output{width:52px;text-align:right;font-weight:700;font-variant-numeric:lining-nums tabular-nums}
 .g-tog{display:flex!important;width:100%;justify-content:space-between;align-items:center;gap:14px;text-align:left;padding:4px 0!important}.g-tog span small{display:block;color:var(--mut);font-size:14px;font-weight:500}.g-tog span{font-weight:700}.g-tog i{flex:none;width:52px;height:30px;border-radius:15px;background:#cdb891;border:1px solid var(--gold2);position:relative}.g-tog i::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#8d7f69;transition:left .15s}.g-tog.on i{background:#6a4c20}.g-tog.on i::after{left:25px;background:#ffe2a0}
 .g-note{padding:10px 13px;border-radius:6px;background:rgba(150,112,70,.42);border:1px solid rgba(214,168,92,.16);font-size:15px;color:#ddd0ba}.g-note.ok{border-color:rgba(110,220,140,.5)}.g-note.no{border-color:rgba(255,130,100,.5)}
 .g-code{margin:0;padding:10px 12px;border-radius:6px;background:#fffaf0;border:1px solid var(--ln);font:12.5px/1.45 ui-monospace,Menlo,monospace;color:#3f4a2c;white-space:pre;overflow:auto;max-height:168px;-webkit-user-select:text;user-select:text;touch-action:pan-x pan-y}
@@ -22865,9 +22865,26 @@ const Seg = ({ opts, v, set, label }) => (
     ))}
   </div>
 );
+/* A touch that becomes a scroll ends in pointercancel, so the slider goes back to where it was. */
 const Range = ({ id, v, set, min = 0, max = 100, step = 1, unit = "%", label }) => (
   <div className="g-rng">
-    <input id={id} aria-label={label} type="range" min={min} max={max} step={step} value={v} onChange={(e) => set(+e.target.value)} />
+    <input
+      id={id}
+      aria-label={label}
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={v}
+      onPointerDown={(e) => {
+        e.currentTarget.dataset.v = v;
+      }}
+      onPointerCancel={(e) => {
+        const o = e.currentTarget.dataset.v;
+        if (o !== undefined) set(+o);
+      }}
+      onChange={(e) => set(+e.target.value)}
+    />
     <output>
       {v}
       {unit}

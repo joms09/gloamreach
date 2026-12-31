@@ -15,6 +15,7 @@ A storybook action MMORPG that runs in the browser, drawn in a warm, hand-painte
 | `test/jobs.js` | Checks jobs, old saves and the GM panel's limits. Needs the same helper files. |
 | `test/refine.js` | Checks refining, the ore shop and old saves. Needs the same helper files. |
 | `test/mvp.js` | Checks MVP dungeons, properties, cards, the card reveal, shard news and old saves. Needs the same helper files. |
+| `test/settings.js` | Checks that Settings and every other window fit and scroll on iPhone screen sizes. Needs the same helper files. |
 
 ## How multiplayer works
 
