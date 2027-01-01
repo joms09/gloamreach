@@ -27468,7 +27468,7 @@ class View {
                 case 12:
                     this.mate(c, o, base);
                     break;
-                case 13:
+                case 14:
                     c.setTransform(k * d.s, 0, -d.b * k * d.s, k * d.s, d.x * k + ox, d.y * TILT * k + oy);
                     c.drawImage(d.im.c, -d.im.ax, -d.im.ay, d.im.w, d.im.h);
                     base();
@@ -27899,7 +27899,7 @@ class View {
                 if (dd < 1500)
                     b += Math.sign(dx || 1) * (1 - dd / 1500) * 0.8;
                 const s = 0.75 + h * 0.7, im = G[Math.floor(h * 997) % G.length];
-                const q = pool[np] || (pool[np] = { t: 13, y: 0, o: null, x: 0, s: 1, b: 0, im: null });
+                const q = pool[np] || (pool[np] = { t: 14, y: 0, o: null, x: 0, s: 1, b: 0, im: null });
                 np++;
                 q.y = y;
                 q.x = x;
